@@ -124,7 +124,7 @@ class FakeHost(sr.Host):
     def sleep(self, seconds):
         self.clock += seconds
 
-    def agent_connected(self):
+    def controller_connected(self):
         return self.connected
 
     def network_up(self):
@@ -492,6 +492,23 @@ class Stage(unittest.TestCase):
         self.assertEqual(code, 1, err)
         self.assertIn("hand change", err)
         self.assertFalse((self.w.esp / sr.TRIAL_UKI).exists())
+        st = self.w.state()
+        self.assertEqual((st.get("last_result") or {}).get("reason"), "hand-changes")
+        # Corrupt JSON fails closed instead of allowing the update.
+        pending.write_text("{not json\n")
+        code, _, err = self.w.run("stage", str(d), "--unsigned")
+        self.assertEqual(code, 1, err)
+        self.assertIn("parsed", err)
+        # Legacy path (/var/lib/smartroomos/integrity/...) also holds.
+        pending.unlink()
+        legacy = self.w.prefix / "var/lib/smartroomos/integrity/hand-changes-pending.json"
+        legacy.parent.mkdir(parents=True, exist_ok=True)
+        legacy.write_text(json.dumps({"archives": [{"id": "h3", "acked": False}]}))
+        code, _, err = self.w.run("stage", str(d), "--unsigned")
+        self.assertEqual(code, 1, err)
+        self.assertIn("hand change", err)
+        legacy.unlink()
+        # Once all archives are acked, stage proceeds.
         pending.write_text(json.dumps({"archives": [{"id": "h2", "acked": True}]}))
         code, _, err = self.w.run("stage", str(d), "--unsigned")
         self.assertEqual(code, 0, err)
@@ -756,11 +773,11 @@ class Trial(unittest.TestCase):
         self.w.trial_boot()
         self.w.host.screens = 3
         # healthy for four minutes, then the Room Controller drops for good
-        real = self.w.host.agent_connected
+        real = self.w.host.controller_connected
 
         def flaky():
             return self.w.host.clock - 1000.0 < 240
-        self.w.host.agent_connected = flaky
+        self.w.host.controller_connected = flaky
         code, _, _ = self.health()
         self.assertEqual(code, 1)
         st = self.w.state()
@@ -1388,9 +1405,15 @@ class Channel(unittest.TestCase):
     def test_the_firmware_copy_is_the_same_file(self):
         fw = os.environ.get("SMARTROOM_FW_DIR")
         if not fw:
-            self.skipTest("set SMARTROOM_FW_DIR to a ludagoo/smartroomcontrollerfirmware checkout")
-        copy = Path(fw) / "overlay/usr/bin/smartroom-release"
-        self.assertEqual(copy.read_bytes(), TOOL.read_bytes(), f"{copy} differs from {TOOL}")
+            self.skipTest("set SMARTROOM_FW_DIR to a smartroomcontrollerfirmware checkout")
+        pairs = (
+            (TOOL, Path(fw) / "overlay/usr/bin/smartroom-release"),
+            (HERE.parent / "bin/smartroom-legacy-paths", Path(fw) / "overlay/usr/local/sbin/smartroom-legacy-paths"),
+            (HERE.parent / "bin/smartroom-migrate-controller", Path(fw) / "overlay/usr/local/sbin/smartroom-migrate-controller"),
+            (HERE.parent / "lib/controller_legacy.py", Path(fw) / "overlay/usr/local/lib/smartroom/controller_legacy.py"),
+        )
+        for src, copy in pairs:
+            self.assertEqual(copy.read_bytes(), src.read_bytes(), f"{copy} differs from {src}")
 
 
 class Ws13SnapperAndKey(unittest.TestCase):
@@ -1806,12 +1829,12 @@ class MiniLine(unittest.TestCase):
         host = sr.Host(str(w.prefix))
         os.environ["SMARTROOM_RELEASE_VM"] = "1"
         self.addCleanup(lambda: os.environ.pop("SMARTROOM_RELEASE_VM", None))
-        self.assertFalse(host.agent_connected())
+        self.assertFalse(host.controller_connected())
         (w.prefix / "etc/smartroom").mkdir(parents=True, exist_ok=True)
         (w.prefix / "etc/smartroom/release-vm-healthy").write_text("1\n")
-        self.assertTrue(host.agent_connected())
+        self.assertTrue(host.controller_connected())
         (w.prefix / "etc/smartroom/release-vm-healthy").unlink()
-        self.assertFalse(host.agent_connected())
+        self.assertFalse(host.controller_connected())
 
 
 
@@ -2062,7 +2085,7 @@ class TestBtrfsDeviceUnderOverlay(unittest.TestCase):
 class EspBudgetWS14(unittest.TestCase):
     """WS14: ESP holds current + one fallback; history lives on btrfs boot-store.
 
-    Scratch ESP sized like the home Studio (499 MiB) with real-ish UKI/boot sizes.
+    Scratch ESP sized like a reference Studio (499 MiB) with real-ish UKI/boot sizes.
     """
 
     UKI = 59 * 1024 * 1024

@@ -2,7 +2,7 @@
 """smartroom-release: update a SmartRoom room (Studio or Intel Mini) to a new
 release, as a trial.
 
-The design is ~/smartroom-rollback/DESIGN.md. A release is one tested image:
+The design is documented in smartroom-release/README.md. A release is one tested image:
 a btrfs root and the boot files that start it. An update never runs a package
 upgrade on the live system. It writes the new release beside the running one,
 boots it once, and keeps it only if the room proves healthy. Otherwise the
@@ -112,9 +112,9 @@ CARRY_LIST = "/usr/share/smartroom/release-carry.list"
 EVENTS_KEEP = 100
 ESP_MARGIN = 32 * 1024 * 1024
 # Durable boot files for kept releases live on the system disk (btrfs), not the ESP.
-# The ESP only holds what the next boot and its one fallback need (WS14).
+# The ESP only holds what the next boot and its one fallback need.
 BOOT_STORE = "/var/lib/smartroom/boot-store"
-ESP_HOLD_DEFAULT = "/var/lib/srbuild/esp-hold"
+ESP_HOLD_DEFAULT = "/var/lib/smartroom/esp-hold"
 
 # Reasons a trial ends without becoming the configured release.
 REASONS = (
@@ -129,7 +129,7 @@ REASONS = (
 )
 
 
-KEEP_GOOD = 5  # last N good releases kept on disk (Lucas decision 3)
+KEEP_GOOD = 5  # last N good releases kept on disk
 # Cap on /var/lib/smartroom/drift-archive when carried into a new root.
 # Archives hold hand-change records the operator requires; drop content only with a
 # content_pruned mark (never silently). 256 MiB keeps Mini updates off ENOSPC.
@@ -883,7 +883,7 @@ class Host:
         return subprocess.run(["findmnt", "-M", str(mount)], capture_output=True).returncode == 0
 
     # health signals ------------------------------------------------------------
-    def agent_connected(self) -> bool:
+    def controller_connected(self) -> bool:
         """The Room Controller holds a live TCP connection to its server."""
         # Offline Intel VM scenarios cannot open a real Room Controller session.
         # When SMARTROOM_RELEASE_VM=1, a root-owned marker means "pretend connected"
@@ -1595,6 +1595,7 @@ def controller_legacy():
     here = Path(__file__).resolve().parent
     for candidate in (
         here.parent / "lib" / "controller_legacy.py",
+        here.parent / "local" / "lib" / "smartroom" / "controller_legacy.py",
         Path("/usr/local/lib/smartroom/controller_legacy.py"),
     ):
         if not candidate.is_file():
@@ -1610,15 +1611,28 @@ def controller_legacy():
 
 
 def hand_change_hold(host: "Host") -> Optional[str]:
-    """Why an update must wait, or None. Unacked hand changes are not reverted yet."""
-    path = host.p("/var/lib/smartroom/integrity/hand-changes-pending.json")
-    try:
-        doc = json.loads(path.read_text())
-    except (OSError, ValueError):
+    """Why an update must wait, or None. Unacked hand changes are not reverted yet.
+
+    Checks /var/lib/smartroom/integrity/hand-changes-pending.json, then the
+    legacy /var/lib/smartroomos/integrity/hand-changes-pending.json path.
+    Fails closed when an existing file is corrupt or malformed.
+    """
+    candidates = (
+        host.p("/var/lib/smartroom/integrity/hand-changes-pending.json"),
+        host.p("/var/lib/smartroomos/integrity/hand-changes-pending.json"),
+    )
+    path = next((p for p in candidates if p.exists() or p.is_symlink()), None)
+    if path is None:
         return None
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        return f"hand-changes-pending.json could not be parsed ({exc}); inspect before an update"
     archives = doc.get("archives") if isinstance(doc, dict) else None
     if not isinstance(archives, list):
-        return None
+        return "hand-changes-pending.json is malformed; inspect before an update"
     pending = [a for a in archives if isinstance(a, dict) and not a.get("acked")]
     if not pending:
         return None
@@ -1633,7 +1647,7 @@ def carry_entries(host: Host) -> list[str]:
     if not path.is_file():
         # pkgs tree: bin/smartroom-release → share/release-carry.list
         # bootstrap scp: /usr/bin/smartroom-release + /usr/share/smartroom/...
-        # agent scp of just the binary: look beside the file too
+        # bootstrap copy of just the binary: look beside the file too
         here = Path(__file__).resolve()
         for candidate in (
             here.parent.parent / "share" / "release-carry.list",
@@ -1768,7 +1782,7 @@ def mark_content_pruned(target_smartroom: Path, pruned: list[dict]) -> None:
                 if info:
                     h["content_pruned"] = True
                     h["content_pruned_reason"] = info["reason"]
-            # Also stamp any pruned ids so agents reading status see the reason.
+            # Also stamp any pruned ids so status readers see the reason.
             st.setdefault("drift_archive_pruned", [])
             if isinstance(st["drift_archive_pruned"], list):
                 for p in pruned:
@@ -1795,11 +1809,11 @@ def is_carried_state_dir(rel: str) -> bool:
     )
 
 
-def migrate_legacy_names(host: "Host", mode: str, root: Optional[Path] = None) -> None:
+def migrate_legacy_names(host: "Host", mode: str, root: Optional[Path] = None) -> bool:
     """Point new path names at installed-room state (boot) or flip them (promote).
 
     The tool ships in the new image. A root without it (an older image, or a
-    unit test that never planted it) is left alone.
+    unit test that never planted it) is left alone. Returns True if the script ran.
     """
     if root is None:
         root = host.p("/")
@@ -1807,7 +1821,7 @@ def migrate_legacy_names(host: "Host", mode: str, root: Optional[Path] = None) -
     if not script.is_file():
         script = host.p("/usr/local/sbin/smartroom-legacy-paths")
     if not script.is_file():
-        return
+        return False
     argv = [str(script)]
     if str(root) not in ("/", ""):
         argv.extend(["--root", str(root)])
@@ -1816,6 +1830,7 @@ def migrate_legacy_names(host: "Host", mode: str, root: Optional[Path] = None) -
     if done.returncode != 0:
         tail = (done.stderr or done.stdout).decode(errors="replace").strip().splitlines()[-5:]
         raise Fail(f"legacy name migration ({mode}) failed: {' | '.join(tail)}")
+    return True
 
 
 def carry_into(host: Host, new_root: Path) -> list[str]:
@@ -1966,8 +1981,8 @@ def import_release_pacman_key(host: Host, root: Path) -> None:
         return
     if not gnupg.is_dir():
         return
-    # GNUPGHOME must point at the target keyring; otherwise a host agent can
-    # leave the carried pubring untouched (seen on the home Studio trial).
+    # GNUPGHOME must point at the target keyring; otherwise a host gpg-agent can
+    # leave the carried pubring untouched (seen on a Studio trial).
     env_add = {"GNUPGHOME": str(gnupg)}
     host.run(
         ["pacman-key", "--gpgdir", str(gnupg), "--add", str(keyring)],
@@ -2383,7 +2398,7 @@ def pages_required_now(host: Host, baseline: Optional[dict] = None) -> str:
 
 
 def health_now(host: Host, baseline: Optional[dict] = None) -> dict:
-    now = {"connected": host.agent_connected(), "network": host.network_up(), "displays": host.displays()}
+    now = {"connected": host.controller_connected(), "network": host.network_up(), "displays": host.displays()}
     need = pages_required_now(host, baseline)
     if need:
         now["pages"] = host.room_pages_up()
@@ -2597,7 +2612,7 @@ def status_doc(host: Host, state: dict) -> dict:
             if found and found.get("release") == row.get("release"):
                 row["rootCheck"] = {k: found.get(k) for k in ("ok", "count", "rules", "error", "at")}
         doc["keptRootsCheck"] = {"at": kept.get("at"), "ok": kept.get("ok"),
-                                 "note": "information: rollback and restore do not refuse on it yet"}
+                                 "note": "information: rollback and restore do not refuse on it"}
     if trial_state:
         layers = ["limine", "aura"] if layout.uses_aura else ["limine", "watchdog"]
         doc["trial"] = {"kind": trial_state.get("kind", "update"), "armed": trial_state.get("armed_at"),
@@ -2729,6 +2744,9 @@ def stage_release(host: Host, state: dict, directory: Path, unsigned: bool, kind
     if kind == "update":
         held = hand_change_hold(host)
         if held:
+            record_result(host, state, "refused", reason="hand-changes", message=held)
+            event(host, state, "stage-refused", reason="hand-changes", message=held)
+            save_state(host, state)
             raise Fail(held, "hand-changes")
     layout = host.layout()
     state["line"] = layout.line
@@ -2830,12 +2848,13 @@ def _stage_after_offload(host: Host, state: dict, directory: Path, manifest: dic
             print(report.text(), file=sys.stderr)
             raise Fail(f"release {release} refused: {report.summary()}", "unsafe-root")
         # After the root check: the trial root gets the new names. The tool
-        # already on the room copied the old paths; this image's boot unit
-        # does the same move if that tool did not.
-        migrate_legacy_names(host, "boot", new_root)
-        mod = controller_legacy()
-        if mod is not None:
-            mod.migrate(new_root)
+        # already on the room copied the old paths; smartroom-legacy-paths runs
+        # smartroom-migrate-controller when shipped, otherwise call it directly.
+        ran_legacy = migrate_legacy_names(host, "boot", new_root)
+        if not ran_legacy:
+            mod = controller_legacy()
+            if mod is not None:
+                mod.migrate(new_root)
     # boot files, beside the configured ones (ESP); durable copy on btrfs boot-store.
     trial_uki = layout.trial_uki
     trial_boot = layout.trial_boot
@@ -3446,15 +3465,14 @@ RC_USER = "smartroomcontroller"
 LOGIN_ID_MIN = 1000
 OVERFLOW_ID = 65534  # nobody / nogroup
 
-# Trees where a login id may own paths. Derived 2026-11-24 from the good
-# release root 2026.11.21-studio-ws14b, the Mini image 2026.11.21-mini and
-# the repaired Home Studio. (path, the path itself is exempt too, why)
+# Trees where a login id may own paths. Derived from reference Studio and
+# Mini release roots. (path, the path itself is exempt too, why)
 ROOT_EXEMPT_TREES = (
     ("home", False,
      "users' homes (kiosk profile, ssh keys). /home itself stays root's."),
     ("opt/smartroom", True,
-     "the Room Controller's own directory: it self-updates (agent-next beside agent) and "
-     "writes logs/. The firmware gives it to the Room Controller "
+     "the Room Controller's own directory: it self-updates (room-controller-next beside "
+     "room-controller) and writes logs/. The firmware gives it to the Room Controller "
      "(usr/lib/tmpfiles.d/smartroom-room-controller.conf)."),
     ("tmp", False, "sticky world-writable scratch (tmpfs on a room, empty in an image)"),
     ("var/tmp", False, "sticky world-writable scratch, as /tmp"),

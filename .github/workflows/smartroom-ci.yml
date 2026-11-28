@@ -62,7 +62,8 @@ jobs:
           status=0
           for package in omarchy-mac-pkgs/*/; do
             package=$(basename "$package")
-            [[ -x omarchy-mac-pkgs/$package/install && -x omarchy-mac-pkgs/$package/test/all ]] || continue
+            [[ -x omarchy-mac-pkgs/$package/test/all ]] || continue
+            [[ -x omarchy-mac-pkgs/$package/install || $package == smartroom-boot-os ]] || continue
             runtime=/work/runtime
             [[ $package != smartroom-omarchy-helpers ]] || runtime=/work/runtime-helpers
             echo "::group::$package"
@@ -71,5 +72,7 @@ jobs:
             echo "::endgroup::"
           done
           exit "$status"
-      - name: smartroom/test/all
-        run: docker exec -u tester -e HOME=/home/tester arch bash smartroom/test/all
+      - name: workflows and smartroom/test/all
+        run: |
+          docker exec -u tester -e HOME=/home/tester arch bash test/workflows.sh
+          docker exec -u tester -e HOME=/home/tester arch bash smartroom/test/all
