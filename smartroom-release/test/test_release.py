@@ -553,6 +553,8 @@ class Stage(unittest.TestCase):
         # a real gpg key
         home = self.w.tmp / "gnupg"
         home.mkdir(mode=0o700)
+        self.addCleanup(subprocess.run, ["gpgconf", "--homedir", str(home), "--kill", "gpg-agent"],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         env = dict(os.environ, GNUPGHOME=str(home))
         subprocess.run(["gpg", "--batch", "--pinentry-mode", "loopback", "--passphrase", "", "--quick-generate-key",
                         "release-test <r@example>", "ed25519", "sign", "1d"], env=env, check=True, capture_output=True)
@@ -1235,6 +1237,8 @@ class Channel(unittest.TestCase):
         (self.w.prefix / "etc/smartroom/release.conf").write_text("quiet_seconds=30\nlimit_seconds=60\nsample_seconds=5\n")
         self.w.host._conf = None
         self.gnupg = self.w.tmp / "gnupg"
+        self.addCleanup(subprocess.run, ["gpgconf", "--homedir", str(self.gnupg), "--kill", "gpg-agent"],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.prod = make_key(self.gnupg, "prod")
         self.dev = make_key(self.gnupg, "dev")
         share = self.w.prefix / "usr/share/smartroom"
@@ -1254,8 +1258,9 @@ class Channel(unittest.TestCase):
             m["channel"] = channel
             (d / "manifest.json").write_text(json.dumps(m))
         env = dict(os.environ, GNUPGHOME=str(self.gnupg))
-        subprocess.run(["gpg", "--batch", "--yes", "--detach-sign", "--local-user", fpr, "--output",
-                        str(d / "manifest.json.sig"), str(d / "manifest.json")], env=env, check=True, capture_output=True)
+        subprocess.run(["gpg", "--batch", "--yes", "--pinentry-mode", "loopback", "--passphrase", "", "--detach-sign",
+                        "--local-user", fpr, "--output", str(d / "manifest.json.sig"), str(d / "manifest.json")],
+                       env=env, check=True, capture_output=True)
         return d
 
     def json_run(self, *argv):

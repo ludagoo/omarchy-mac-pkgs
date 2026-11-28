@@ -2,9 +2,11 @@
 """The root invariant (smartroom-release check-root) and every place that refuses on it:
 build-release, stage, and the trial's health-run. One set of cases for every caller
 (fw check-image, installer desk-check and smartroom-integrity run this same file)."""
+import contextlib
 import json
 import os
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -252,8 +254,39 @@ class Stream(unittest.TestCase):
         self.assertFalse(json.loads(done.stdout)["ok"])
 
 
-@unittest.skipUnless(shutil.which("unshare") and subprocess.run(
-    ["unshare", "--map-auto", "--map-root-user", "true"], capture_output=True).returncode == 0,
+def _can_unshare(*extra: str) -> bool:
+    """Probe unshare without hanging when a container blocks CLONE_NEWUSER.
+
+    util-linux --map-auto forks an idmap helper before calling unshare(); when
+    unshare(CLONE_NEWUSER) fails with EPERM (e.g. Docker default seccomp), the
+    helper can keep captured stdout/stderr pipes open forever. Probe plain
+    --map-root-user first (no fork), then bound --map-auto in its own session.
+    """
+    if not shutil.which("unshare"):
+        return False
+    try:
+        probe = subprocess.run(
+            ["unshare", "--map-root-user", *extra, "true"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if probe.returncode != 0:
+        return False
+    proc = subprocess.Popen(
+        ["unshare", "--map-auto", "--map-root-user", *extra, "true"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+    )
+    try:
+        return proc.wait(timeout=5) == 0
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+        return False
+
+
+@unittest.skipUnless(_can_unshare(),
     "no user namespace with a uid range (unshare --map-auto)")
 class RealOwners(unittest.TestCase):
     """The CLI on a tree with real owners (root and 1000 inside a user namespace)."""
@@ -486,8 +519,7 @@ class Boundary(unittest.TestCase):
             report = sr.check_root_tree(str(root), Ids())
         self.assertEqual(rules(report), {("unreadable", "/usr/share"), ("unreadable", "/etc/pacman.conf")})
 
-    @unittest.skipUnless(shutil.which("unshare") and subprocess.run(
-        ["unshare", "--map-auto", "--map-root-user", "--mount", "true"], capture_output=True).returncode == 0,
+    @unittest.skipUnless(_can_unshare("--mount"),
         "no user and mount namespace")
     def test_a_real_mount_inside_the_root_is_not_walked(self):
         root = fake_root(self)
