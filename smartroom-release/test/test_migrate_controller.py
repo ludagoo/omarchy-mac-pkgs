@@ -240,15 +240,17 @@ class MigrateController(unittest.TestCase):
         def fake_chown(path, uid, gid):
             chown_calls.append((Path(path), uid, gid))
 
+        target_uid = 2001 if os.getuid() != 2001 else 2002
+        target_gid = 2001 if os.getgid() != 2001 else 2002
         with (
-            mock.patch.object(mod, "_dir_owner", return_value=(1001, 1001)),
+            mock.patch.object(mod, "_dir_owner", return_value=(target_uid, target_gid)),
             mock.patch("os.geteuid", return_value=0),
             mock.patch("os.chown", side_effect=fake_chown),
         ):
             mod.migrate(self.root)
         wrapper = self.root / mod.NEW["wrapper"].lstrip("/")
-        self.assertIn((wrapper, 1001, 1001), chown_calls)
-        self.assertIn((wrapper.parent, 1001, 1001), chown_calls)
+        self.assertIn((wrapper, target_uid, target_gid), chown_calls)
+        self.assertIn((wrapper.parent, target_uid, target_gid), chown_calls)
 
     def test_pin_prefers_the_new_key(self):
         mod = self.mod
