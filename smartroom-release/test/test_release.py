@@ -1421,6 +1421,147 @@ class Channel(unittest.TestCase):
             self.assertEqual(copy.read_bytes(), src.read_bytes(), f"{copy} differs from {src}")
 
 
+def rollout_order(stage="canary", **over):
+    doc = {"schema": 1, "kind": "smartroom-rollout-order", "channel": "production",
+           "release": "2026.12.01-mini-production", "line": "mini", "stage": stage,
+           "canary": ["room-101"], "window": {"start": "2026-12-02T06:00:00Z", "end": "2026-12-02T10:00:00Z"},
+           "soakHours": 48, "issued": "2026-12-01T18:00:00Z"}
+    if stage == "fleet":
+        doc["window"] = {"start": "2026-12-04T06:00:00Z", "end": "2026-12-05T06:00:00Z"}
+        doc["after"] = {"order": "a" * 64, "start": "2026-12-02T06:00:00Z"}
+    doc.update(over)
+    return doc
+
+
+class RolloutRules(unittest.TestCase):
+    """The rollout order schema and the per-room answer, without gpg."""
+
+    def at(self, stamp):
+        return sr.rollout_time(stamp, "t")
+
+    def test_a_good_order_passes_and_bad_ones_say_why(self):
+        sr.validate_rollout_order(rollout_order())
+        sr.validate_rollout_order(rollout_order("fleet"))
+        cases = {
+            "channel must be production": {"channel": "dev"},
+            "not a production release id": {"release": "2026.12.01-mini-dev"},
+            "is not the release's line": {"line": "studio"},
+            "unknown keys": {"everyone": True},
+            "is not a room id": {"canary": ["Room 101"]},
+            "lists a room twice": {"canary": ["room-101", "room-101"]},
+            "not after window.start": {"window": {"start": "2026-12-02T06:00:00Z", "end": "2026-12-02T06:00:00Z"}},
+            "longer than 14 days": {"window": {"start": "2026-12-02T06:00:00Z", "end": "2026-12-30T06:00:00Z"}},
+            "soakHours": {"soakHours": 0},
+            "follows no other order": {"after": {"order": "a" * 64, "start": "2026-12-02T06:00:00Z"}},
+            "issued is not before": {"issued": "2026-12-03T00:00:00Z"},
+        }
+        for want, over in cases.items():
+            with self.subTest(want=want):
+                with self.assertRaises(sr.Fail) as cm:
+                    sr.validate_rollout_order(rollout_order(**over))
+                self.assertIn(want, cm.exception.message)
+                self.assertEqual(cm.exception.code, "bad-order")
+
+    def test_a_fleet_order_cannot_open_before_the_canary_soak_ends(self):
+        early = rollout_order("fleet", window={"start": "2026-12-04T05:59:59Z", "end": "2026-12-05T06:00:00Z"})
+        with self.assertRaises(sr.Fail) as cm:
+            sr.validate_rollout_order(early)
+        self.assertIn("before the canary soak ends", cm.exception.message)
+        no_after = rollout_order("fleet")
+        del no_after["after"]
+        with self.assertRaises(sr.Fail):
+            sr.validate_rollout_order(no_after)
+
+    def test_canary_first_then_fleet_inside_the_window(self):
+        canary, fleet = rollout_order(), rollout_order("fleet")
+        ev = sr.evaluate_rollout
+        inside = self.at("2026-12-02T07:00:00Z")
+        self.assertEqual(ev(canary, "room-101", "mini", "production", "installed", inside)["reason"], "apply")
+        self.assertTrue(ev(canary, "room-101", "mini", "production", "installed", inside)["apply"])
+        self.assertEqual(ev(canary, "room-102", "mini", "production", "installed", inside)["reason"], "not-canary")
+        self.assertEqual(ev(canary, "room-101", "mini", "production", None, self.at("2026-12-02T05:00:00Z"))["reason"],
+                         "scheduled")
+        self.assertEqual(ev(canary, "room-101", "mini", "production", None, self.at("2026-12-02T10:00:00Z"))["reason"],
+                         "expired")
+        self.assertEqual(ev(canary, "room-101", "studio", "production", None, inside)["reason"], "other-line")
+        self.assertEqual(ev(canary, "room-101", "mini", "dev", None, inside)["reason"], "not-production")
+        self.assertEqual(ev(canary, "room-101", "mini", "production", "2026.12.01-mini-production", inside)["reason"],
+                         "already")
+        self.assertEqual(ev(canary, "room-101", "mini", "production", "2026.12.03-mini-production", inside)["reason"],
+                         "older")
+        fleet_inside = self.at("2026-12-04T07:00:00Z")
+        self.assertEqual(ev(fleet, "room-102", "mini", "production", "2026.11.25-mini-production", fleet_inside)["reason"],
+                         "apply")
+        self.assertEqual(ev(fleet, "room-102", "mini", "production", None, inside)["reason"], "scheduled")
+
+
+class Rollout(unittest.TestCase):
+    """rollout verify / check on a room: production keyring only, whatever the channel."""
+
+    def setUp(self):
+        self.w = MiniWorld(self)
+        self.gnupg = self.w.tmp / "gnupg"
+        self.addCleanup(subprocess.run, ["gpgconf", "--homedir", str(self.gnupg), "--kill", "gpg-agent"],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.prod = make_key(self.gnupg, "prod")
+        self.dev = make_key(self.gnupg, "dev")
+        share = self.w.prefix / "usr/share/smartroom"
+        share.mkdir(parents=True, exist_ok=True)
+        env = dict(os.environ, GNUPGHOME=str(self.gnupg))
+        for fpr, name in ((self.prod, "release-keyring.gpg"), (self.dev, "release-keyring-dev.gpg")):
+            (share / name).write_bytes(subprocess.run(["gpg", "--export", fpr], env=env, check=True,
+                                                      capture_output=True).stdout)
+
+    def order(self, fpr, name="order.json", **over):
+        path = self.w.tmp / name
+        path.write_text(json.dumps(rollout_order(**over), indent=2) + "\n")
+        env = dict(os.environ, GNUPGHOME=str(self.gnupg))
+        subprocess.run(["gpg", "--batch", "--yes", "--pinentry-mode", "loopback", "--passphrase", "", "--detach-sign",
+                        "--local-user", fpr, "--output", str(path) + ".sig", str(path)],
+                       env=env, check=True, capture_output=True)
+        return path
+
+    def check(self, path, *extra):
+        code, out, err = self.w.run("rollout", "check", str(path), "--at", "2026-12-02T07:00:00Z", *extra, "--json")
+        return code, json.loads(out.strip().splitlines()[-1])
+
+    def test_a_production_signed_canary_order_applies_to_its_room(self):
+        code, doc = self.check(self.order(self.prod), "--room", "room-101")
+        self.assertEqual(code, 0)
+        self.assertEqual((doc["apply"], doc["reason"], doc["signedBy"], doc["current"]),
+                         (True, "apply", self.prod, "installed"))
+        code, doc = self.check(self.order(self.prod), "--room", "room-102")
+        self.assertEqual((doc["apply"], doc["reason"]), (False, "not-canary"))
+
+    def test_the_room_id_defaults_to_the_hostname(self):
+        (self.w.prefix / "etc/hostname").write_text("room-101\n")
+        code, doc = self.check(self.order(self.prod))
+        self.assertEqual((code, doc["room"], doc["apply"]), (0, "room-101", True))
+
+    def test_dev_signed_tampered_and_unsigned_orders_are_refused_even_on_dev(self):
+        sr.save_channel(self.w.host, {"channel": "dev", "home": None, "since": None})
+        code, doc = self.check(self.order(self.dev), "--room", "room-101")
+        self.assertEqual((code, doc["error"]["code"]), (1, "bad-signature"))
+        path = self.order(self.prod)
+        path.write_text(path.read_text().replace("room-101", "room-102"))
+        code, doc = self.check(path, "--room", "room-102")
+        self.assertEqual((code, doc["error"]["code"]), (1, "bad-signature"))
+        Path(str(path) + ".sig").unlink()
+        code, doc = self.check(path, "--room", "room-102")
+        self.assertEqual((code, doc["error"]["code"]), (1, "unsigned"))
+        # a good production order on a dev room: valid, but not for this room
+        code, doc = self.check(self.order(self.prod), "--room", "room-101")
+        self.assertEqual((code, doc["reason"]), (0, "not-production"))
+
+    def test_verify_reports_the_signer_and_digest(self):
+        path = self.order(self.prod)
+        code, out, _ = self.w.run("rollout", "verify", str(path), "--json")
+        doc = json.loads(out.strip().splitlines()[-1])
+        self.assertEqual(code, 0)
+        self.assertEqual(doc["signedBy"], self.prod)
+        self.assertEqual(doc["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+
+
 class Ws13SnapperAndKey(unittest.TestCase):
     """WS13: nested .snapshots, as-installed on promote, release key stamp."""
 

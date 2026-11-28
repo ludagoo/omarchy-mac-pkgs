@@ -59,6 +59,10 @@ exists for development and is recorded in the state. A URL must be https.
 
 The room's channel is `<ESP>/smartroom-release/channel.json` (beside `state.json`, outside every root). No file means production, which trusts only the production keyring. `"channel": "dev"` also trusts `/usr/share/smartroom/release-keyring-dev.gpg` (a different key) and pins the marked home root so keep-5 does not prune it. `channel production` drops that trust at once. `channel return <id> --reboot` restores the kept home root.
 
+### Rollout orders
+
+A production release reaches a production room through a signed **rollout order** (JSON, with a detached `ORDER.sig`): first a canary order that names the canary rooms, then a fleet order for every production room of the line. The fleet order can be made only from the signed canary order, and its window opens no earlier than the canary window's start plus `soakHours`. `rollout check ORDER [--room ID] [--at TIME]` verifies the order with `release-keyring.gpg` only. It never uses the dev keyring, even on a dev room. It answers `apply` with a reason: `server-role`, `other-line`, `not-production`, `already`, `older`, `not-canary`, `scheduled`, `expired` or `apply`. It installs nothing. On `apply` the Room Controller runs `update`. Orders are made and signed (at a passphrase prompt, with the production key) by the firmware repository's `bin/smartroom-rollout` and `bin/smartroom-production-sign`. Its `docs/production-rollout.md` has the schema.
+
 A release is made only by `smartroom-release build-release`, and only from a root that passes the root invariant (below). It writes nothing and signs nothing when the root fails, and it removes an older `manifest.json` and `.sig` from `--out` first.
 
 - From an image (the Studio release build, installer `smartroom/release-pack`): `smartroom-release build-release --id ID --out DIR --source-path MOUNTED_IMAGE/@ --line studio --uki-from UKI --boot-from BOOT_BIN [--source-info firmware=COMMIT ...] [--sign-key FPR]`, as root on the build host.
@@ -116,6 +120,8 @@ smartroom-release channel status [--json]
 smartroom-release channel dev --mark-home [--json]
 smartroom-release channel production [--json]
 smartroom-release channel return ID --reboot [--json]
+smartroom-release rollout verify ORDER [--json]        a production rollout order and its ORDER.sig
+smartroom-release rollout check ORDER [--room ID] [--at TIME] [--json]   should this room take it now
 smartroom-release list [--json]
 smartroom-release update RELEASE [--reboot] [--unsigned]   stage + arm   (RELEASE: directory or https URL)
 smartroom-release stage RELEASE         write the release beside the running one; arm nothing

@@ -30,7 +30,7 @@ GUARDED = {
 }
 # Commands that read, clean up, finish a booted trial or build: never refused.
 UNGUARDED = {"status", "list", "discard", "health-run", "build-release", "check-root", "check-kept",
-             "migrate-check", "confirm-migration", "esp-migrate", "become-room"}
+             "migrate-check", "confirm-migration", "esp-migrate", "become-room", "rollout"}
 
 
 def tree(root: Path) -> list:
@@ -182,6 +182,32 @@ class Guard(unittest.TestCase):
 
     def test_the_carry_list_names_the_mark(self):
         self.assertIn("/etc/smartroom/server-role", sr.carry_entries(self.w.host))
+
+    def test_rollout_check_refuses_to_apply_on_a_server(self):
+        self.w.mark()
+        order = {
+            "schema": 1,
+            "kind": sr.ROLLOUT_KIND,
+            "channel": "production",
+            "release": "2026.11.28-studio-production",
+            "line": "studio",
+            "stage": "canary",
+            "canary": ["room-101"],
+            "window": {"start": "2026-11-28T00:00:00Z", "end": "2026-11-29T00:00:00Z"},
+            "soakHours": 12,
+            "issued": "2026-11-28T00:00:00Z",
+        }
+        order_path = self.w.tmp / "order.json"
+        order_path.write_text(json.dumps(order))
+        (self.w.tmp / "order.json.sig").write_bytes(b"sig")
+        with mock.patch.object(sr, "verify_rollout_signature", return_value="26436A50BDD17118770DE9185FDA1532DC448891"):
+            code, out, _ = self.w.run("rollout", "check", str(order_path), "--room", "room-101",
+                                      "--at", "2026-11-28T12:00:00Z", "--json")
+        self.assertEqual(code, 0)
+        doc = json.loads(out)
+        self.assertIs(doc["apply"], False)
+        self.assertEqual(doc["reason"], "server-role")
+        self.assertIs(doc["serverRole"], True)
 
 
 class BecomeRoom(unittest.TestCase):

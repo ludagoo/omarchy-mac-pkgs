@@ -39,6 +39,9 @@ boot chain boots the previous release by itself.
                                                     production again: trial the kept home root
   smartroom-release become-room (--dry-run | --yes) a backup server becomes a room: stop the
                                                     server, drop its profile and the server-role mark
+  smartroom-release rollout verify ORDER           a production rollout order and its ORDER.sig
+  smartroom-release rollout check ORDER [--room ID] [--at TIME]
+                                                    should this room take the order's release now
 
 RELEASE is a directory holding manifest.json (see README.md), or an https URL
 of one. Nothing here asks a question. Exit status is non-zero on error; with
@@ -65,10 +68,16 @@ Channels: <ESP>/smartroom-release/channel.json (outside every root) says dev
 or production; no file is production. Production trusts release-keyring.gpg
 only; dev adds release-keyring-dev.gpg and pins the marked home root so keep-5
 never prunes it. The mark clears when a root promotes on production.
+
+Rollout orders: a production release reaches rooms in two signed orders, canary
+then fleet (README.md, "Rollout orders"). Only release-keyring.gpg verifies an
+order. rollout check answers apply true or false with a reason; it installs
+nothing. The Room Controller runs update when the answer is apply.
 """
 from __future__ import annotations
 
 import argparse
+import calendar
 import contextlib
 import dataclasses
 import errno
@@ -3513,6 +3522,209 @@ def cmd_become_room(host: Host, args) -> int:
 
 
 # --------------------------------------------------------------------------
+# rollout orders: when a production room takes a production release
+#
+# A rollout order is a small JSON file signed (ORDER.sig, detached) with the
+# production key. Only the production keyring checks it, whatever the room's
+# channel: a dev-signed order is never an order. The canary order names the
+# canary rooms; the fleet order, made only after the canary order and at least
+# soakHours after its window opened, reaches every production room of the
+# line. A room applies an order only inside its window. Nothing here installs:
+# the Room Controller asks `rollout check` and then runs `update` itself.
+
+ROLLOUT_KIND = "smartroom-rollout-order"
+ROLLOUT_STAGES = ("canary", "fleet")
+ROLLOUT_RELEASE_RE = re.compile(r"^(\d{4}\.\d{2}\.\d{2})-(studio|mini)-production(?:-([a-z]))?$")
+ROLLOUT_ANY_RELEASE_RE = re.compile(r"^(\d{4}\.\d{2}\.\d{2})-(studio|mini)-[a-z]+(?:-([a-z]))?$")
+ROLLOUT_ROOM_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+ROLLOUT_STAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+ROLLOUT_MAX_WINDOW = 14 * 24 * 3600
+ROLLOUT_MAX_SOAK_HOURS = 24 * 30
+ROLLOUT_MAX_CANARY = 50
+ROLLOUT_MAX_BYTES = 64 * 1024
+ROLLOUT_KEYS = {"schema", "kind", "channel", "release", "line", "stage", "canary", "window",
+                "soakHours", "issued", "after"}
+
+
+def rollout_time(value: Any, what: str) -> int:
+    """A UTC stamp, YYYY-MM-DDTHH:MM:SSZ, as epoch seconds."""
+    if not isinstance(value, str) or not ROLLOUT_STAMP_RE.match(value):
+        raise Fail(f"rollout order {what} must be a UTC time like 2026-12-01T06:00:00Z", "bad-order")
+    try:
+        return calendar.timegm(time.strptime(value, "%Y-%m-%dT%H:%M:%SZ"))
+    except ValueError:
+        raise Fail(f"rollout order {what} is not a real time: {value}", "bad-order")
+
+
+def rollout_stamp(epoch: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(epoch)))
+
+
+def rollout_release_key(release: str) -> Optional[tuple]:
+    """(date, suffix) of a dated release id, for "is this older"; None for any other name."""
+    m = ROLLOUT_ANY_RELEASE_RE.match(release or "")
+    return (m.group(1), m.group(3) or "") if m else None
+
+
+def validate_rollout_order(doc: Any) -> dict:
+    """The order, checked against the schema (unknown keys are refused). Raises Fail."""
+    def bad(message: str):
+        raise Fail(f"rollout order: {message}", "bad-order")
+
+    if not isinstance(doc, dict):
+        bad("not a JSON object")
+    extra = sorted(set(doc) - ROLLOUT_KEYS)
+    if extra:
+        bad(f"unknown keys {extra}")
+    if doc.get("schema") != 1:
+        bad(f"schema {doc.get('schema')!r} is not 1")
+    if doc.get("kind") != ROLLOUT_KIND:
+        bad(f"kind is not {ROLLOUT_KIND}")
+    if doc.get("channel") != "production":
+        bad("channel must be production")
+    release = doc.get("release")
+    m = ROLLOUT_RELEASE_RE.match(release) if isinstance(release, str) else None
+    if not m:
+        bad(f"release {release!r} is not a production release id (YYYY.MM.DD-studio|mini-production[-x])")
+    if doc.get("line") != m.group(2):
+        bad(f"line {doc.get('line')!r} is not the release's line {m.group(2)}")
+    stage = doc.get("stage")
+    if stage not in ROLLOUT_STAGES:
+        bad(f"stage must be one of {', '.join(ROLLOUT_STAGES)}")
+    canary = doc.get("canary")
+    if not isinstance(canary, list) or not canary or len(canary) > ROLLOUT_MAX_CANARY:
+        bad(f"canary is a list of 1 to {ROLLOUT_MAX_CANARY} room ids")
+    for room in canary:
+        if not isinstance(room, str) or not ROLLOUT_ROOM_RE.match(room):
+            bad(f"canary room {room!r} is not a room id")
+    if len(set(canary)) != len(canary):
+        bad("canary lists a room twice")
+    window = doc.get("window")
+    if not isinstance(window, dict) or set(window) != {"start", "end"}:
+        bad("window is {\"start\": ..., \"end\": ...}")
+    start = rollout_time(window["start"], "window.start")
+    end = rollout_time(window["end"], "window.end")
+    if end <= start:
+        bad("window.end is not after window.start")
+    if end - start > ROLLOUT_MAX_WINDOW:
+        bad("window is longer than 14 days")
+    soak = doc.get("soakHours")
+    if not isinstance(soak, int) or isinstance(soak, bool) or not 1 <= soak <= ROLLOUT_MAX_SOAK_HOURS:
+        bad(f"soakHours is a whole number of hours, 1 to {ROLLOUT_MAX_SOAK_HOURS}")
+    issued = rollout_time(doc.get("issued"), "issued")
+    if issued >= end:
+        bad("issued is not before window.end")
+    after = doc.get("after")
+    if stage == "canary":
+        if after is not None:
+            bad("a canary order follows no other order (no after)")
+    else:
+        if not isinstance(after, dict) or set(after) != {"order", "start"}:
+            bad("a fleet order names its canary order: after {\"order\": sha256, \"start\": ...}")
+        if not isinstance(after["order"], str) or not re.fullmatch(r"[0-9a-f]{64}", after["order"]):
+            bad("after.order is the sha256 of the signed canary order")
+        canary_start = rollout_time(after["start"], "after.start")
+        if start < canary_start + soak * 3600:
+            bad(f"the fleet window opens {rollout_stamp(start)}, before the canary soak ends "
+                f"({rollout_stamp(canary_start + soak * 3600)}: {soak} h after {after['start']})")
+    return doc
+
+
+def load_rollout_order(path: Path) -> tuple[bytes, dict]:
+    try:
+        if path.stat().st_size > ROLLOUT_MAX_BYTES:
+            raise Fail(f"{path} is larger than a rollout order", "bad-order")
+        data = path.read_bytes()
+        doc = json.loads(data)
+    except OSError as exc:
+        raise Fail(f"cannot read {path}: {exc.strerror}", "bad-order")
+    except ValueError as exc:
+        raise Fail(f"{path} is not JSON: {exc}", "bad-order")
+    return data, validate_rollout_order(doc)
+
+
+def verify_rollout_signature(keyring: Path, path: Path) -> str:
+    """The primary fingerprint that signed PATH (PATH.sig), checked with KEYRING only."""
+    sig = path.with_name(path.name + ".sig")
+    if not keyring.is_file():
+        raise Fail(f"no release keyring at {keyring}", "unsigned")
+    if not sig.is_file() or sig.is_symlink():
+        raise Fail(f"the rollout order has no signature ({sig.name})", "unsigned")
+    try:
+        done = subprocess.run(["gpgv", "--status-fd", "1", "--keyring", str(keyring), str(sig), str(path)],
+                              capture_output=True, text=True, check=False)
+    except FileNotFoundError:
+        raise Fail("gpgv is not installed")
+    signer = None
+    for line in done.stdout.splitlines():
+        f = line.split()
+        if len(f) > 2 and f[0] == "[GNUPG:]" and f[1] == "VALIDSIG":
+            signer = f[-1]
+    if done.returncode != 0 or not signer:
+        raise Fail("the rollout order is not signed by the production key", "bad-signature")
+    return signer
+
+
+def evaluate_rollout(order: dict, room: str, line: str, channel: str, current: Optional[str],
+                     now: float, *, server_role: bool = False) -> dict:
+    """Should ROOM take ORDER's release at NOW? apply is True only for "apply"."""
+    release, stage = order["release"], order["stage"]
+    start = rollout_time(order["window"]["start"], "window.start")
+    end = rollout_time(order["window"]["end"], "window.end")
+    out = {"release": release, "stage": stage, "room": room, "line": line, "channel": channel,
+           "current": current, "window": dict(order["window"]), "at": rollout_stamp(now),
+           "serverRole": bool(server_role)}
+
+    def says(reason: str, apply: bool = False) -> dict:
+        out.update(reason=reason, apply=apply)
+        return out
+
+    if server_role:
+        return says("server-role")
+    if line != order["line"]:
+        return says("other-line")
+    if channel != "production":
+        return says("not-production")
+    if current == release:
+        return says("already")
+    have, want = rollout_release_key(current or ""), rollout_release_key(release)
+    if have and want and want < have:
+        return says("older")
+    if stage == "canary" and room not in order["canary"]:
+        return says("not-canary")
+    if now < start:
+        return says("scheduled")
+    if now >= end:
+        return says("expired")
+    return says("apply", True)
+
+
+def cmd_rollout(host: Host, args) -> int:
+    path = Path(args.order)
+    data, order = load_rollout_order(path)
+    signer = verify_rollout_signature(host.p(host.conf["keyring"]), path)
+    out: dict = {"valid": True, "signedBy": signer, "sha256": hashlib.sha256(data).hexdigest(),
+                 "release": order["release"], "stage": order["stage"], "line": order["line"]}
+    if args.action == "check":
+        room = args.room or (host.p("/etc/hostname").read_text().strip()
+                             if host.p("/etc/hostname").is_file() else os.uname().nodename)
+        if not ROLLOUT_ROOM_RE.match(room or ""):
+            raise Fail(f"bad room id {room!r}", "bad-room")
+        now = rollout_time(args.at, "--at") if args.at else host.now()
+        state = load_state(host)
+        current = (state.get("configured") or {}).get("release")
+        out.update(evaluate_rollout(order, room, state.get("line") or host.line(),
+                                    load_channel(host)["channel"], current, now,
+                                    server_role=is_server_role(host)))
+    if args.json:
+        print(json.dumps(out, sort_keys=True))
+    else:
+        for key, value in out.items():
+            print(f"{key:<10} {json.dumps(value, sort_keys=True) if isinstance(value, dict) else value}")
+    return 0
+
+
+# --------------------------------------------------------------------------
 # build-release: the producing side, from a room (or later, an image)
 
 
@@ -5008,6 +5220,16 @@ def build_parser() -> argparse.ArgumentParser:
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="say what would change; change nothing")
     mode.add_argument("--yes", action="store_true", help="do it")
+    p = sub.add_parser("rollout", help="a signed production rollout order: verify it, or check whether "
+                       "this room takes it now")
+    actions = p.add_subparsers(dest="action", required=True)
+    for name in ("verify", "check"):
+        a = actions.add_parser(name)
+        a.add_argument("--json", action="store_true", dest="json_action", help=argparse.SUPPRESS)
+        a.add_argument("order", help="the order JSON; its signature is ORDER.sig")
+        if name == "check":
+            a.add_argument("--room", help="this room's id (default: the hostname)")
+            a.add_argument("--at", help="evaluate at this UTC time instead of now (YYYY-MM-DDTHH:MM:SSZ)")
     return parser
 
 
@@ -5023,6 +5245,7 @@ COMMANDS = {
     "confirm-migration": cmd_confirm_migration, "esp-migrate": cmd_esp_migrate,
     "check-root": cmd_check_root, "check-kept": cmd_check_kept, "channel": cmd_channel,
     "become-room": cmd_become_room,
+    "rollout": cmd_rollout,
 }
 
 
