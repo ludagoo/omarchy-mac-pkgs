@@ -1,5 +1,16 @@
 # Omarchy Mac packages
 
+## SmartRoom
+
+Changes for rooms belong under `smartroom/`, `smartroom-release/`, and
+`CARRY.md`. Rooms build from `smartroom/edge`. The Room Controller on an
+installed room is `smartroom-controller.service` at
+`/opt/smartroom/room-controller`. The previous names are spelled only in
+`smartroom-release/lib/controller_legacy.py`. Do not put site names in this
+fork. Do not add an AI attribution trailer. Run `smartroom-release/test/all`
+after a change to the updater. The rest of this file is the upstream
+package guide.
+
 This repository holds the Apple Silicon add-on packages for Omarchy, the tooling that releases and qualifies them, and the Mac manual. It does not hold the desktop. [README.md](README.md) describes the layout and [CONTRIBUTING.md](CONTRIBUTING.md) says where every other kind of change belongs; send such changes there instead of adding them here.
 
 ## Layout

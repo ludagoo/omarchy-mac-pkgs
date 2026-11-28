@@ -1,5 +1,14 @@
 # Omarchy Mac packages
 
+## SmartRoom
+
+Rooms are built from `smartroom/edge`. The packages under `smartroom/` are
+what a SmartRoom image adds: the trial-boot updater (`smartroom-release`),
+the boot chain, and the carried recipes. `smartroom-release` moves a Room
+Controller package that already has the new name from the previous unit and
+paths to `smartroom-controller.service` and `/opt/smartroom/room-controller`.
+This tree does not name a site. Upstream package notes follow.
+
 **Want Omarchy on your Mac?** Use the [Omarchy Installer](https://github.com/omacom/omarchy-mac-installer), or `brew install omacom/mac/omarchy`. This repository holds the packages it installs. It is not an installer, and it is not a copy of Omarchy.
 
 This is the home of the Apple Silicon add-on packages for [Omarchy](https://github.com/omacom/omarchy), the tooling that releases and qualifies them, and the Mac manual. The desktop on a Mac is Omarchy's own; these packages add what the hardware needs on top of it.

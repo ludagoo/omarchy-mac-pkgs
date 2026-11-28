@@ -17,7 +17,7 @@ AV = {"presentationDisplay": {"address": "tcp://192.0.2.10:3629"}}
 
 def adopt(world, room="room-101", displays=None, av=None):
     cfg = {"serverUrl": "https://rooms.example", "roomId": room}
-    path = world.prefix / "opt/smartroom/config/agent.json"
+    path = world.prefix / "opt/smartroom/config/room-controller.json"
     path.write_text(json.dumps(cfg))
     if displays is None and av is None:
         return

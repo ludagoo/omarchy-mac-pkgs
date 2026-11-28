@@ -893,7 +893,7 @@ class Host:
                         "/etc/smartroom/release-vm-healthy"):
                 if self.p(rel).is_file():
                     return True
-        conf = self.p("/opt/smartroom/config/agent.json")
+        conf = self.controller_config()
         try:
             url = json.loads(conf.read_text()).get("serverUrl", "")
         except (OSError, ValueError):
@@ -902,8 +902,14 @@ class Host:
         if not match:
             return False
         port = match.group(2) or ("443" if match.group(1) == "https" else "80")
-        shown = self.run(["systemctl", "show", "-p", "MainPID", "--value", "smartroom-agent.service"], check=False)
-        pid = shown.stdout.decode().strip()
+        pid = ""
+        for unit in self.controller_units():
+            shown = self.run(["systemctl", "show", "-p", "MainPID", "--value", unit], check=False)
+            pid = shown.stdout.decode().strip()
+            if pid and pid != "0":
+                break
+        else:
+            pid = ""
         if not pid or pid == "0":
             return False
         sockets = self.run(["ss", "-Htnp", "state", "established"], check=False).stdout.decode()
@@ -990,9 +996,30 @@ class Host:
         host = self.hostname()
         return bool(room) and bool(host) and room == host
 
+    def controller_config(self) -> Path:
+        """room-controller.json, or the pre-rename file when that is all the room has."""
+        mod = controller_legacy()
+        new = self.p("/opt/smartroom/config/room-controller.json")
+        if mod is None:
+            return new
+        if new.is_file():
+            return new
+        old = self.p(mod.OLD["config"])
+        if old.is_file():
+            return old
+        return new
+
+    def controller_units(self) -> list:
+        """The current unit, then the pre-rename unit while an old package is still running."""
+        names = ["smartroom-controller.service"]
+        mod = controller_legacy()
+        if mod is not None and mod.OLD["unit"] not in names:
+            names.append(mod.OLD["unit"])
+        return names
+
     def room_id(self) -> str:
         try:
-            doc = json.loads(self.p("/opt/smartroom/config/agent.json").read_text())
+            doc = json.loads(self.controller_config().read_text())
         except (OSError, ValueError):
             return ""
         if not isinstance(doc, dict):
@@ -1001,7 +1028,7 @@ class Host:
 
     def local_control_port(self) -> int:
         try:
-            doc = json.loads(self.p("/opt/smartroom/config/agent.json").read_text())
+            doc = json.loads(self.controller_config().read_text())
         except (OSError, ValueError):
             return 8790
         if not isinstance(doc, dict):
@@ -1554,6 +1581,53 @@ def check_files(directory: Path, manifest: dict) -> None:
 # the carry list: what makes this room this room, copied into each new root
 
 
+_LEGACY_MOD = None
+_LEGACY_TRIED = False
+
+
+def controller_legacy():
+    """The pre-rename name module, or None when this tree does not ship it."""
+    global _LEGACY_MOD, _LEGACY_TRIED
+    if _LEGACY_TRIED:
+        return _LEGACY_MOD
+    _LEGACY_TRIED = True
+    import importlib.util
+    here = Path(__file__).resolve().parent
+    for candidate in (
+        here.parent / "lib" / "controller_legacy.py",
+        Path("/usr/local/lib/smartroom/controller_legacy.py"),
+    ):
+        if not candidate.is_file():
+            continue
+        spec = importlib.util.spec_from_file_location("controller_legacy", candidate)
+        if spec is None or spec.loader is None:
+            continue
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _LEGACY_MOD = mod
+        return mod
+    return None
+
+
+def hand_change_hold(host: "Host") -> Optional[str]:
+    """Why an update must wait, or None. Unacked hand changes are not reverted yet."""
+    path = host.p("/var/lib/smartroom/integrity/hand-changes-pending.json")
+    try:
+        doc = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    archives = doc.get("archives") if isinstance(doc, dict) else None
+    if not isinstance(archives, list):
+        return None
+    pending = [a for a in archives if isinstance(a, dict) and not a.get("acked")]
+    if not pending:
+        return None
+    n = len(pending)
+    noun = "change" if n == 1 else "changes"
+    return (f"{n} unreverted hand {noun} on this room; "
+            "revert them or ack them before an update")
+
+
 def carry_entries(host: Host) -> list[str]:
     path = host.p(CARRY_LIST)
     if not path.is_file():
@@ -1578,6 +1652,11 @@ def carry_entries(host: Host) -> list[str]:
             if not line.startswith("/") or ".." in Path(line).parts:
                 raise Fail(f"bad carry list entry {line!r}")
             entries.append(line)
+    mod = controller_legacy()
+    if mod is not None:
+        for extra in mod.carry_paths():
+            if extra not in entries:
+                entries.append(extra)
     return entries
 
 
@@ -1877,7 +1956,7 @@ def import_release_pacman_key(host: Host, root: Path) -> None:
     gnupg = root / "etc/pacman.d/gnupg"
     if not keyring.is_file():
         return
-    # Fingerprint of the SmartRoom package signing key (studio-build).
+    # Fingerprint of the SmartRoom package signing key.
     fpr = "26436A50BDD17118770DE9185FDA1532DC448891"
     if host.prefix:
         # Tests: record that we would import; do not need a real keyring.
@@ -2647,6 +2726,10 @@ def require_root(host: Host) -> None:
 
 def stage_release(host: Host, state: dict, directory: Path, unsigned: bool, kind: str = "update",
                   require_healthy: bool = True) -> dict:
+    if kind == "update":
+        held = hand_change_hold(host)
+        if held:
+            raise Fail(held, "hand-changes")
     layout = host.layout()
     state["line"] = layout.line
     manifest = load_manifest(directory)
@@ -2746,10 +2829,13 @@ def _stage_after_offload(host: Host, state: dict, directory: Path, manifest: dic
             save_state(host, state)
             print(report.text(), file=sys.stderr)
             raise Fail(f"release {release} refused: {report.summary()}", "unsafe-root")
-        # After the root check: symlinks so a trial boot sees old state under
-        # the new names. The first hop is performed by the previous release's
-        # tool, which does not know this; the boot unit is that guarantee.
+        # After the root check: the trial root gets the new names. The tool
+        # already on the room copied the old paths; this image's boot unit
+        # does the same move if that tool did not.
         migrate_legacy_names(host, "boot", new_root)
+        mod = controller_legacy()
+        if mod is not None:
+            mod.migrate(new_root)
     # boot files, beside the configured ones (ESP); durable copy on btrfs boot-store.
     trial_uki = layout.trial_uki
     trial_boot = layout.trial_boot

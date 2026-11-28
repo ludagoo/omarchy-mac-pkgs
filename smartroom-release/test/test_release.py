@@ -206,7 +206,7 @@ class World:
             "etc/machine-id": "machine-A\n", "etc/hostname": "room-A\n",
             "etc/ssh/ssh_host_ed25519_key": "HOSTKEY-A", "etc/ssh/ssh_host_ed25519_key.pub": "HOSTPUB-A",
             "etc/smartroom/unique-id": "uid-A\n", "var/lib/smartroom/studio-firstboot.done": "done\n",
-            "opt/smartroom/config/agent.json": '{"serverUrl": "https://s.example"}',
+            "opt/smartroom/config/room-controller.json": '{"serverUrl": "https://s.example"}',
             "opt/smartroom/state/requirements.sha256": "abc\n",
         }.items():
             f = p / rel
@@ -414,7 +414,7 @@ class Stage(unittest.TestCase):
         self.assertEqual((new / "etc/hostname").read_text(), "room-A\n")
         self.assertEqual((new / "etc/ssh/ssh_host_ed25519_key").read_text(), "HOSTKEY-A")
         self.assertEqual((new / "var/lib/smartroom/studio-firstboot.done").read_text(), "done\n")
-        self.assertEqual((new / "opt/smartroom/config/agent.json").read_text(), '{"serverUrl": "https://s.example"}')
+        self.assertEqual((new / "opt/smartroom/config/room-controller.json").read_text(), '{"serverUrl": "https://s.example"}')
         # the new root names itself
         self.assertIn("subvol=@r-2026.11.21-1", (new / "etc/fstab").read_text())
         self.assertNotIn("subvol=@ ", (new / "etc/fstab").read_text().splitlines()[0])
@@ -480,6 +480,44 @@ class Stage(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("not healthy", err)
         self.assertFalse((self.w.esp / sr.TRIAL_UKI).exists())
+
+    def test_unreverted_hand_changes_hold_an_update(self):
+        pending = self.w.prefix / "var/lib/smartroom/integrity/hand-changes-pending.json"
+        pending.parent.mkdir(parents=True, exist_ok=True)
+        pending.write_text(json.dumps({
+            "archives": [{"id": "h1", "acked": False}, {"id": "h2", "acked": True}],
+        }))
+        d = self.w.release(name="2026.11.28-hands")
+        code, _, err = self.w.run("stage", str(d), "--unsigned")
+        self.assertEqual(code, 1, err)
+        self.assertIn("hand change", err)
+        self.assertFalse((self.w.esp / sr.TRIAL_UKI).exists())
+        pending.write_text(json.dumps({"archives": [{"id": "h2", "acked": True}]}))
+        code, _, err = self.w.run("stage", str(d), "--unsigned")
+        self.assertEqual(code, 0, err)
+
+    def test_stage_moves_a_renamed_controller_off_the_old_layout(self):
+        spec = importlib.util.spec_from_file_location(
+            "controller_legacy", HERE.parent / "lib" / "controller_legacy.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        old = self.w.prefix / mod.OLD["dir"].lstrip("/")
+        (old / mod.PACKAGE_DIR).mkdir(parents=True)
+        install = old / "install"
+        install.mkdir(parents=True)
+        (install / "smartroom-controller.service").write_text("[Unit]\nDescription=room\n")
+        (install / "smartroom-controller.sh").write_text("#!/bin/sh\n")
+        (old / "VERSION").write_text("1\n")
+        cfg = self.w.prefix / mod.OLD["config"].lstrip("/")
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        cfg.write_text('{"serverUrl":"https://s.example"}\n')
+        d, (code, _, err) = self.stage(name="2026.11.28-rename")
+        self.assertEqual(code, 0, err)
+        new = self.w.prefix / "top/@r-2026.11.28-rename"
+        self.assertTrue((new / mod.NEW["dir"].lstrip("/") / mod.PACKAGE_DIR).is_dir())
+        self.assertFalse((new / mod.OLD["dir"].lstrip("/")).exists())
+        self.assertTrue((new / mod.NEW["config"].lstrip("/")).is_file())
+        self.assertTrue((new / mod.NEW["unit_file"].lstrip("/")).is_file())
 
     def test_the_esp_must_have_room_for_the_trial_files(self):
         d = self.w.release(pad=10 * 2**20)
@@ -1064,10 +1102,10 @@ class Cli(unittest.TestCase):
         self.assertIn("/var/lib/smartroom", entries)         # the first-boot latch
         self.assertIn("/etc/machine-id", entries)
         self.assertIn("/etc/ssh/ssh_host_*", entries)
-        self.assertIn("/etc/systemd/system/smartroom-agent.service", entries)
-        self.assertIn("/opt/smartroom/agent", entries)
+        self.assertIn("/etc/systemd/system/smartroom-controller.service", entries)
+        self.assertIn("/opt/smartroom/room-controller", entries)
         self.assertIn("/etc/smartroom/tunnel", entries)      # WS15: per-room Cloudflare token
-        self.assertNotIn("/etc/systemd/system/smartroom-agent.service.d", entries)
+        self.assertNotIn("/etc/systemd/system/smartroom-controller.service.d", entries)
 
 
 # --------------------------------------------------------------------------
@@ -1115,7 +1153,7 @@ class MiniWorld(World):
             "etc/machine-id": "machine-M\n", "etc/hostname": "mini-A\n",
             "etc/ssh/ssh_host_ed25519_key": "HOSTKEY-M", "etc/ssh/ssh_host_ed25519_key.pub": "HOSTPUB-M",
             "etc/smartroom/unique-id": "uid-M\n",
-            "opt/smartroom/config/agent.json": '{"serverUrl": "https://s.example"}',
+            "opt/smartroom/config/room-controller.json": '{"serverUrl": "https://s.example"}',
             "opt/smartroom/state/requirements.sha256": "abc\n",
             "etc/NetworkManager/system-connections/wifi.nmconnection": "[connection]\nid=wifi\n",
         }.items():
@@ -1436,9 +1474,16 @@ class Ws13SnapperAndKey(unittest.TestCase):
         w.trial_boot()
         self.assertEqual(w.run("health-run")[0], 0)
         rel = w.release(name="2026.11.21-2")
+        pending = w.prefix / "var/lib/smartroom/integrity/hand-changes-pending.json"
+        rc, _, err = w.run("stage", str(rel), "--unsigned")
+        self.assertEqual(rc, 1, err)
+        self.assertIn("hand change", err)
+        doc = json.loads(pending.read_text())
+        for row in doc["archives"]:
+            row["acked"] = True
+        pending.write_text(json.dumps(doc) + "\n")
         rc, out, err = w.run("stage", str(rel), "--unsigned")
         self.assertEqual(rc, 0, err or out)
-        pending = w.prefix / "var/lib/smartroom/integrity/hand-changes-pending.json"
         self.assertTrue(pending.is_file(), "hand-changes-pending missing after stage")
         self.assertTrue(
             (w.prefix / "var/lib/smartroom/drift-archive/old-20261121T000000Z/README.md").is_file()
