@@ -15,7 +15,6 @@ fourcc.h, fourcc.cc and image_processor_factory.cc hunks only mattered
 with use_vaapi and use_v4l2_codec both on). The encoder controls could
 be an upstream change once the encoder is built outside ChromeOS.
 
-Assisted-by: Claude:claude-opus-5-5
 ---
  .../gpu/v4l2/v4l2_video_encode_accelerator.cc | 46 ++++++++++++++++++-
  .../gpu/v4l2/v4l2_video_encode_accelerator.h  |  5 ++

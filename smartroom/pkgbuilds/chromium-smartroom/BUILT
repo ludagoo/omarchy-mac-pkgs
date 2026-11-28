@@ -13,4 +13,4 @@ rust=rustup 1.99.0-aarch64-unknown-linux-gnu (SR_RUST_SYSROOT)
 # it links (_soname_depends, from the package's NEEDED; record in NEEDED). The
 # shipped package is still -3 until the next build, which replaces the values
 # above and drops this line.
-recipe_after_build=78f1fb2c746d31556a3dff1288a29e9bd19820e65c7476c7761a6345cc5d40cb
+recipe_after_build=49571fd2297e4f8ba8ee9d65684e02a356ad89df1cbc4d8d31f2b29a9aa61e4d

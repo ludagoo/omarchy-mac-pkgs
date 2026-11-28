@@ -44,7 +44,6 @@ Test: media_unittests --gtest_filter=V4L2H264SliceTest.*
 Test: H.264 playback on Apple AVD (slice-based, START_CODE_NONE,
       Linux arm64): decodes on V4L2VideoDecoder; before, every request
       was rejected
-Assisted-by: Claude:claude-opus-5-5
 ---
  media/gpu/v4l2/BUILD.gn                       |   3 +
  media/gpu/v4l2/v4l2_h264_slice.cc             | 199 ++++++++++++++++++

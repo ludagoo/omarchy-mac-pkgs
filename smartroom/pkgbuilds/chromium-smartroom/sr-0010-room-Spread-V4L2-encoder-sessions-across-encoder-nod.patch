@@ -12,7 +12,6 @@ sessions. Decoders and enumeration opens do not take a claim.
 Room package only (148 patch 021). Two sessions per node is an
 apple-ave fact, not a generic rule; not for upstream.
 
-Assisted-by: Claude:claude-opus-5-5
 ---
  media/gpu/v4l2/v4l2_device.cc | 68 ++++++++++++++++++++++++++++++++++-
  media/gpu/v4l2/v4l2_device.h  |  8 +++++

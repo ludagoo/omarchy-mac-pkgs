@@ -19,7 +19,6 @@ from the client still have to be shared memory.
 
 Room package only (148 patch 015, reworked for 158's USERPTR check).
 
-Assisted-by: Claude:claude-opus-5-5
 ---
  .../gpu/v4l2/v4l2_video_encode_accelerator.cc | 51 +++++++++++++++----
  .../video/video_encode_accelerator_adapter.cc |  8 ++-

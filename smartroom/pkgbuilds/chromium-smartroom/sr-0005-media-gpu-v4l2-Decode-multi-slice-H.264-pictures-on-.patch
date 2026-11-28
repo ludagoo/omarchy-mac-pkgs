@@ -40,7 +40,6 @@ Test: H.264 High 1080p clips with 4 slices and with 6 to 29 slices
       per picture (x264) on Apple AVD (Linux arm64): every picture
       decodes on V4L2VideoDecoder; before, multi-slice pictures were
       rejected and playback fell back to software
-Assisted-by: Claude:claude-opus-5-5
 ---
  media/gpu/v4l2/v4l2_decode_surface.cc         |  36 +++--
  media/gpu/v4l2/v4l2_decode_surface.h          |   9 ++

@@ -12,7 +12,6 @@ Room package only (from 148 patch 004, without its VA-API hybrid
 parts). Upstream keeps the encoder ChromeOS-only; see
 CL-B-desktop-v4l2.md.
 
-Assisted-by: Claude:claude-opus-5-5
 ---
  media/gpu/gpu_video_encode_accelerator_factory.cc | 10 ++++++----
  media/gpu/v4l2/BUILD.gn                           |  2 +-

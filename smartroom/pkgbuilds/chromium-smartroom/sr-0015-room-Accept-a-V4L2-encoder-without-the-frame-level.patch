@@ -17,7 +17,6 @@ frame in the bitrate mode InitControls() sets next.
 
 Room package only.
 
-Assisted-by: Claude:claude-opus-5-5
 ---
  media/gpu/v4l2/v4l2_video_encode_accelerator.cc | 13 +++++++++----
  1 file changed, 9 insertions(+), 4 deletions(-)

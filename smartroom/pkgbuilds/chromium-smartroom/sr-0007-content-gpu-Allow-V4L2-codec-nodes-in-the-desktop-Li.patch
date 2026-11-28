@@ -49,7 +49,6 @@ Test: Linux arm64 (Apple M2 Max, kernel 7.2, Mesa asahi), with
 Test: same machine, default flags: the sandbox does not engage
       ("called with multiple threads") and the scan does not run;
       with the A changes, H.264, HEVC and VP9 play on V4L2VideoDecoder
-Assisted-by: Claude:claude-opus-5-5
 ---
  content/common/gpu_pre_sandbox_hook_linux.cc |  23 ++
  media/gpu/v4l2/BUILD.gn                      |   3 +

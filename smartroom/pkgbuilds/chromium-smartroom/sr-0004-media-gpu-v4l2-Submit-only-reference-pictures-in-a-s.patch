@@ -27,7 +27,6 @@ Test: H.264 High 1080p and 2160p clips on Apple AVD (Linux arm64):
       play to the end on V4L2VideoDecoder; before, the decoder hung
       once a non-reference picture kept for display sat in front of a
       reference in the DPB
-Assisted-by: Claude:claude-opus-5-5
 ---
  media/gpu/v4l2/v4l2_h264_slice.cc             | 15 +++++++++++++++
  media/gpu/v4l2/v4l2_h264_slice.h              |  7 +++++++

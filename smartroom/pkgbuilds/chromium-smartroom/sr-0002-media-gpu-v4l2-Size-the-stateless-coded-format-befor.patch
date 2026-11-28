@@ -24,7 +24,6 @@ Bug: None
 Test: media_unittests --gtest_filter=V4L2UtilsTest.*
 Test: H.264 playback on a stateless decoder whose minimum coded size
       is 64x64 (Apple AVD, Linux arm64); init failed before
-Assisted-by: Claude:claude-opus-5-5
 ---
  media/gpu/v4l2/v4l2_utils.cc          | 33 +++++++++++++++++++++++++
  media/gpu/v4l2/v4l2_utils.h           | 14 +++++++++++
