@@ -127,7 +127,14 @@ smartroom-release health-run            the boot service (not run by hand)
 smartroom-release check-root [ROOT] [--json]   the root invariant (exit 1 unsafe, 3 the check could not run)
 smartroom-release check-kept [--json] [--max-age S]   the invariant on the kept rollback roots (information)
 smartroom-release build-release ...     make a release (see above)
+smartroom-release become-room --dry-run | --yes [--json]   a backup server becomes a room (see below)
 ```
+
+## Server role
+
+A machine with `/etc/smartroom/server-role` runs the SmartRoom server, not a room (any file, link or directory at that path counts; it is never derived from the host name). There `update`, `stage`, `arm`, `rollback`, `restore`, `migrate` and `channel dev|production|return` refuse before they change anything: exit status 4, error code `server-role`. `--allow-server-role` lets one of them go on, by hand; the Room Controller's sudoers rules match whole command lines and never allow it. Reading, `discard`, `health-run`, `check-root`, `check-kept`, `build-release`, `esp-migrate` and `confirm-migration` still run. `status --json` has `serverRole`. The mark is in `release-carry.list`, so an update forced by hand keeps it.
+
+`become-room --yes` (root) makes a backup server a room: it stops and disables every active or enabled `smartroom-server*.service` and `smartroom-runner-*.service`, drops `profile server` from `/etc/smartroom/extras.d/*.conf`, checks nothing of the server is still on, and only then removes the mark. `--dry-run` prints the steps and changes nothing; without either flag it refuses (`not-confirmed`). It refuses while a trial is pending (`trial-pending`) or when the mark is a directory (`unsafe`), fails `not-clean` if anything is left, and deletes no server data. The firmware's `docs/server-role.md` says how a server gets the mark.
 
 ## What it writes
 
@@ -194,7 +201,7 @@ fails the root invariant; checked before the health wait and again before mark-g
 
 `status --json` has the shape of the old snapshot helper (`available`, `running`, `fallback`,
 `trial`, `firmware`, `count`, `protected`, `esp`) plus a `release` block (running,
-configured, previous, boot, last_result) and the last 20 events. `restore N --no-reboot
+configured, previous, boot, last_result), `serverRole`, and the last 20 events. `restore N --no-reboot
 --json` arms a trial of the previous release and prints `{"accepted", "trialId",
 "fallbackSnapshot", "rebootAt"}`; errors are `{"error": {"code", "message"}}`. The Room
 Controller reboots the room itself after `restore`.
