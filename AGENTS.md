@@ -1,5 +1,9 @@
 # Omarchy Mac packages
 
+## SmartRoom
+
+Changes for rooms belong under `smartroom/`, `smartroom-boot-os/`, `smartroom-omarchy-helpers/`, `smartroom-release/`, `bin/`, `test/workflows.sh`, and `CARRY.md`. Rooms build from `smartroom/edge`. The Room Controller on an installed room is `smartroom-controller.service` at `/opt/smartroom/room-controller`; the previous names are spelled only in `smartroom-release/lib/controller_legacy.py`. Do not put site names in this fork, and do not add AI attribution trailers. Run `bin/test-ci.sh` on Arch Linux (or dispatch `.github/workflows/smartroom-ci.yml` in the pinned Arch container) to verify all package suites, `smartroom/test/all`, `smartroom-release/test/all`, and `test/workflows.sh`. All workflows in this fork are `workflow_dispatch`-only. Upstream layout notes below apply to upstream `main`; SmartRoom additions above are expected on `smartroom/edge`.
+
 This repository holds the Apple Silicon add-on packages for Omarchy, the tooling that releases and qualifies them, and the Mac manual. It does not hold the desktop. [README.md](README.md) describes the layout and [CONTRIBUTING.md](CONTRIBUTING.md) says where every other kind of change belongs; send such changes there instead of adding them here.
 
 ## Layout

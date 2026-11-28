@@ -754,7 +754,7 @@ class RoomPages(unittest.TestCase):
         proc(12, "chromium", 1000, "/usr/lib/chromium/chromium", "about:blank")               # no room page
         proc(13, "bash", 1000, "bash", "https://s.example/r?role=x")
         self.assertEqual(host.room_pages_up(), 0)
-        # Chromium's rewritten title (one space-joined string), as on the Home Studio
+        # Chromium's rewritten title (one space-joined string), as on a reference Studio
         proc(15, "chromium", 1000, "/usr/lib/chromium/chromium --type=zygote --no-zygote-sandbox")
         self.assertEqual(host.room_pages_up(), 0)
         proc(14, "chromium", 1000, "/usr/lib/chromium/chromium --user-data-dir=/opt/smartroom/chrome-profiles/x "

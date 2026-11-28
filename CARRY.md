@@ -1,9 +1,15 @@
 # SmartRoom carry on omarchy-mac-pkgs
 
-`smartroom/edge` (this branch) is `smartroom/main` at `ef30f9d` (the carry on
-omacom main `95b0dd9`, synced 2026-11-20) plus the edge boot packages and an
-offline `aura-try` prototype. `smartroom/main` stays the
-stable line. Do not merge this branch back into `smartroom/main`.
+Rooms build from `smartroom/edge`. The Room Controller on an installed room
+is `/opt/smartroom/room-controller` (`smartroom-controller.service`).
+`smartroom-release` moves a package that already has the new name off the
+previous paths on the trial root and again at boot. `smartroom/main` is not
+the line rooms build from.
+
+`smartroom/edge` (this branch) is our only active SmartRoom line on this fork:
+upstream omacom `main` (`95b0dd9`, synced 2026-11-20) plus the SmartRoom
+carry below, the edge boot packages, and `smartroom-release`. The older
+`smartroom/main` branch is retired.
 
 `omarchy-apple-silicon-boot-check` already accepts `aura` as the bootloader
 for `linux-aurora` (it refuses a root that has both `aura` and
@@ -56,8 +62,7 @@ PKGBUILD.
 instead of building it. `smartroom/test/chromium-smartroom-recipe-test.sh`
 fails when the recipe here is not the one that built that file
 (`.BUILDINFO`'s `pkgbuild_sha256sum`), unless `BUILT` names the change as
-`recipe_after_build` (a recipe change waiting for its build). `smartroom/chromium-148-v4l2/` records
-the earlier 148 attempt, which never shipped.
+`recipe_after_build` (a recipe change waiting for its build).
 
 The recipe declares the shared libraries the package links (`_soname_depends`,
 2026-11-24). They are not a hand list: `soname-depends PACKAGE` reads the built
@@ -81,19 +86,12 @@ serves it from the release's signed `[smartroom-release]` repository. A room
 takes a new build only when it switches to the release that contains it
 (`smartroom-release-repo switch`); nothing pulls it from a live repository.
 
-`smartroom/aura-try/` is the first rollback prototype from the design in
-`~/smartroom-rollback/DESIGN.md`. It arms a marker, checks health on a fake
-clock, marks good by write-beside, and rolls back by leaving the configured
-file alone. `smartroom/aura-try/test-all.sh` runs offline. It does not touch
-a real EFI partition and it does not reboot.
-
 `smartroom-release/` (recipe `smartroom/pkgbuilds/smartroom-release`) is the Studio and Mini update
 and rollback tool built on aura's trial boot (`aura-try`); see its README. It installs a
 release's root and boot set beside the running one, boots it once under aura's 178 s
 hardware watchdog, and keeps it only when the room proves healthy (Room Controller
 connected, network up, no screen lost, five quiet minutes inside fifteen); otherwise aura
-boots the previous set by itself. It is the production form of the offline prototype
-in `smartroom/aura-try/` (which stays as the design reference and its own test).
+boots the previous set by itself.
 `smartroom-release/test/all` runs the whole path offline with a fake `btrfs` and a fake clock.
 It also holds the root invariant, `smartroom-release check-root` (2026-11-24): the one rule for every root a room can boot (no system path a login id or the Room Controller user owns, root-owned system dirs and sudoers, `visudo -c`). `build-release` refuses to send or sign a root that fails it, `stage` refuses to arm one, and the trial's `health-run` rolls back a trial that fails it (`unsafe-root`). The firmware's image checks and integrity report and the installer's `desk-check` call this command; the firmware's `overlay/usr/bin/smartroom-release` stays a byte copy. `build-release --source-path` makes the Studio release from a built image (installer `smartroom/release-pack`).
 
@@ -114,12 +112,12 @@ It also holds the root invariant, `smartroom-release check-root` (2026-11-24): t
   snapshot-helper contract (`fw/docs/room-snapshots-contract.md`). After bumping `aura` or
   `omarchy-mac-boot`, run `smartroom-release/test/all` and one hardware cycle
   (`fw/docs/update-rollback.md`: a good release, an unhealthy one, a bad UKI).
-- **How it gets into a pinned release.** A release pins exact package versions (decision 4):
+- **How it gets into a pinned release.** A release pins exact package versions:
   the image build records this package's file name and sha256 in the image's package list like
   any other SmartRoom package; `desk-check` asserts the binary, the health unit, the release
   keyring and the Room Controller pin. Releases themselves are signed with the SmartRoom
   package key (the public key is `/usr/share/smartroom/release-keyring.gpg`).
-- **WS13 (drift).** On stage: create a nested `.snapshots` under the new root and
+- **Disk drift and as-installed snapshots.** On stage: create a nested `.snapshots` under the new root and
   `pacman-key --add` + `--lsign-key` the release keyring into that root's gnupg so
   pacman stops asking to import it; precompile shipped SmartRoom Python
   (`compileall`) so runtime writes no `__pycache__`. On promote: finalize
@@ -131,14 +129,16 @@ It also holds the root invariant, `smartroom-release check-root` (2026-11-24): t
   `ROOT_SUBVOLUME_PATH` / `ROOT_SNAPSHOTS_PATH` to the live `@r-<id>` so
   limine-snapper-sync keeps working after the first promote. Firmware side:
   `smartroomcontrollerfirmware` `docs/disk-drift.md`.
-- **WS13c (home + export + never-forget).** On stage: if the outgoing root has
+- **Outgoing drift archive and home snapshots.** On stage: if the outgoing root has
   drift, `smartroom-integrity archive-outgoing` writes
   `/var/lib/smartroom/drift-archive/<old>-<time>/` (last 5; never blocks;
-  never re-applies). On promote: also take a home as-installed snapper
-  snapshot (`-c home`, nested `/home/.snapshots` on `@home` so it survives
-  root replace). Home runtime IGNORE list and layout extras: see
-  `docs/disk-drift.md`.
-- **WS14 (ESP budget).** The ESP holds only the configured boot set and one
+  never re-applies). Pending unacknowledged hand changes in
+  `/var/lib/smartroom/integrity/hand-changes-pending.json` hold an update
+  (`hand-changes`, failing closed on corrupt JSON). On promote: also take a
+  home as-installed snapper snapshot (`-c home`, nested `/home/.snapshots` on
+  `@home` so it survives root replace). Home runtime IGNORE list and layout
+  extras: see `docs/disk-drift.md`.
+- **ESP budget.** The ESP holds only the configured boot set and one
   fallback (previous, or trial while a trial is staged). Kept-release UKI and
   stage2 copies live on btrfs at `/var/lib/smartroom/boot-store/<id>/` with
   sha256 in `meta.json`; `rollback` / `restore` / `smartroom-rollback to`
@@ -147,11 +147,11 @@ It also holds the root invariant, `smartroom-release check-root` (2026-11-24): t
   first, and refuses with `esp-full` in status JSON when it still does not
   fit. Promote failure is recovered to a bootable release (`promote-failed`).
   `smartroom-release esp-migrate` cleans rooms that still have the old ESP
-  store or WS13d `esp-hold` park files.
+  store or legacy `esp-hold` park files.
 
-`user4k.patch` in the omarchy-mac-boot recipe is the stable line's (see
-Base): the upstream console change, its cases after upstream's M4 cases,
-and one more that checks user4k leaves `panic=10` on the default command line.
+`user4k.patch` in the omarchy-mac-boot recipe is the upstream console change,
+its cases after upstream's M4 cases, and one more that checks user4k leaves
+`panic=10` on the default command line.
 The Limine boot test reports an Asahi kernel for the one console-leaf call
 that has no boot-update environment; Aurora's user4k cases stay in the
 console test. `smartroom/pkgbuilds/omarchy-mac-boot/recipe-test.sh` applies
@@ -165,11 +165,9 @@ what sets `no`. The UKI must still exist and carry the installed kernel, and
 a hash that is present is still compared. An entry with no hash and no `no`
 still fails.
 
-`smartroom/main` is what a stable SmartRoom Firmware boot package builds from:
-omacom's `main` (mirrored here as `main`, fast-forward only) plus the small
-patches below, rebased, never merged. Rooms run no desktop, so the only
-change to Omarchy's boot logic is what a headless room needs; everything else
-is copied unchanged.
+Rooms run no desktop, so the only changes to Omarchy's boot logic are what a
+headless room needs; everything else is kept unchanged from upstream `main`
+(mirrored here as `main`, fast-forward only).
 
 ## Base
 
@@ -189,10 +187,11 @@ is copied unchanged.
 | 4 | `smartroom-omarchy-helpers/`: a tiny package of the omacom/omarchy runtime files the boot package, the image builder and first boot read, **copied unchanged** (tag in `SOURCE`, list in `FILES`, `sync-from-runtime` to refresh) | Lets `omarchy-mac-boot` drop its `omarchy` dependency (the full desktop) without reimplementing anything. One omarchy-settings file is deliberately left out: the mkinitcpio HOOKS baseline `00-omarchy-hooks.conf`, which names `plymouth` on a Mac; without it mkinitcpio's default plus omarchy-mac-boot's 90-95 drop-ins give Omarchy's exact hook list minus `plymouth` (checked on the stock image) | No (ours) | omacom splits these helpers out of `omarchy` themselves |
 | 5 | `smartroom/pkgbuilds/`: the omacom/omarchy-pkgs recipe for `omarchy-mac-boot`, unchanged except source (this fork), `depends` (`smartroom-omarchy-helpers` + `sudo` instead of `omarchy`; `asahi-scripts` as the stable 20261104-1 has it) and pkgver/_commit from the build; and the helpers' recipe | omacom builds its packages in omarchy-pkgs from omacom main; ours build from this fork | No (ours) | Never |
 | 6 | `smartroom-boot-os/` and its recipe: `smartroom-boot-os macos\|firmware [--once] [--reboot]`, supporting Apple Silicon (`aurora-bless`) and Intel T2 `Macmini8,1` (`efibootmgr` + `efivarfs`) | Zoom-room Macs switch between SmartRoom Firmware and macOS (Zoom Rooms) from Linux with no macOS password. Apple Silicon uses `aurora-bless` (`boot-volume` / `alt-boot-volume`); Intel T2 uses `efibootmgr` (`BootOrder` / `BootNext`), creates a missing SmartRoom entry, reconstructs a missing macOS `Boot####` entry from `/boot/smartroomos/macos-boot-device.bin` when `bless` overwrote `Boot0080`, and syncs Apple `efi-boot-device*` / `efi-boot-next*` efivars when present | No (ours) | Never |
-| 7 | `omarchy-mac-boot/setup/grub-console.sh`: on a headless (`/etc/omarchy-mac-boot/headless`), unencrypted image the root-device wait is `x-systemd.device-timeout=60`, not `0` (an older endless value is replaced); an encrypted image or a Mac that is not headless keeps `0`. `test/headless-device-wait-test.sh` (a new file, so `user4k.patch`'s hunks in the existing grub-console test still apply) | A room with a missing or unreadable root disk waited for ever in the initramfs with no screen (SmartRoom Firmware WS1, decision 1: boot never waits); after 60 s systemd reaches the emergency target, which the room's initrd hook turns into a reboot | Maybe: "finite root wait for images with nobody to unlock" | omacom takes it |
-| 8 | `smartroom-release/` and its recipe (edge only): trial-boot update and automatic rollback for Studio (aura-try) and Intel Mini (Limine one-shot + iTCO/softdog); remote migrate for old Minis | Parity: one update tool on both lines; old Minis move without a USB visit (WS12). See the process above | No (ours) | Never |
+| 7 | `omarchy-mac-boot/setup/grub-console.sh`: on a headless (`/etc/omarchy-mac-boot/headless`), unencrypted image the root-device wait is `x-systemd.device-timeout=60`, not `0` (an older endless value is replaced); an encrypted image or a Mac that is not headless keeps `0`. `test/headless-device-wait-test.sh` (a new file, so `user4k.patch`'s hunks in the existing grub-console test still apply) | A room with a missing or unreadable root disk waited for ever in the initramfs with no screen; after 60 s systemd reaches the emergency target, which the room's initrd hook turns into a reboot | Maybe: "finite root wait for images with nobody to unlock" | omacom takes it |
+| 8 | `smartroom-release/` and its recipe: trial-boot update and automatic rollback for Studio (aura-try) and Intel Mini (Limine one-shot + iTCO/softdog), root ownership invariant, pre-rename Room Controller migration (`controller_legacy.py`), and remote migrate for old Minis | Parity: one update tool on both lines; old Minis move without a USB visit. See the process above | No (ours) | Never |
+| 9 | Fork workflows & lints: `.github/workflows/` (all `workflow_dispatch`-only, adding `check.yml` and `smartroom-ci.yml`), `bin/test-ci.sh`, `test/workflows.sh`, `legacy-aliases.txt`, `ai-attribution-allow.txt`, and SmartRoom headers in `README.md` and `AGENTS.md` | Keep fork CI manual/secret-free and guard SmartRoom naming, attribution, and workflow policy | No (ours) | Never |
 
-Nothing else differs from omacom (#6, #7, and #8 are our additions beside theirs). In particular the initramfs, in-place
+Nothing else differs from omacom (#6, #7, #8, and #9 are our additions beside theirs). In particular the initramfs, in-place
 encryption (still switchable: `omarchy/install.conf` on the ESP, `encrypt=1`),
 vendor firmware, Limine activation, snapshots and factory reset are
 upstream's code.
@@ -211,41 +210,35 @@ session, quickshell, uwsm, sddm, plymouth, owner provisioning, its
 ## Branches
 
 - `main`: an exact mirror of omacom's `main`. Fast-forward only, never commit to it.
-- `smartroom/main`: `main` + the carry above. Rebased, never merged. Before
-  force-pushing it, tag the old tip `sr/prev-<date>`; never delete `sr/*` tags.
+- `smartroom/edge`: `main` + the carry above. Syncs with upstream by a reviewed `--no-ff` merge (never rebased or force-pushed).
 
 ## Syncing with upstream
 
 ```sh
-smartroom/sync-upstream.sh            # fast-forward main, show how far behind the carry is
-smartroom/sync-upstream.sh --rebase   # rebase smartroom/main locally, print the range-diff
-smartroom/sync-upstream.sh --push     # tag sr/prev-<date> and force-push
+smartroom/sync-upstream.sh          # fast-forward main, show how far behind smartroom/edge is
+smartroom/sync-upstream.sh --merge  # merge upstream main into a local sync/upstream-<date> branch from smartroom/edge
 ```
 
 After a sync: check that `smartroom/pkgbuilds/omarchy-mac-boot/user4k.patch`
 still applies (`patch -d omarchy-mac-boot --dry-run -Np2 <…/user4k.patch`)
 and run the console test on the patched copy, update "Base commit" and "Last
-sync" above, run `omarchy-mac-boot/test/all` and
+sync" above, run `bin/test-ci.sh` (in an Arch Linux environment) and
 `OMARCHY_TEST_RUNTIME=<omarchy checkout at the tag in smartroom-omarchy-helpers/SOURCE> smartroom-omarchy-helpers/test/all`;
 when omacom/omarchy-pkgs moves its `omarchy-mac-boot` recipe, diff it against
-`smartroom/pkgbuilds/omarchy-mac-boot/PKGBUILD`; when the stable channel moves
+`smartroom/pkgbuilds/omarchy-mac-boot/PKGBUILD`; when the channel moves
 to a new Omarchy release, run `smartroom-omarchy-helpers/sync-from-runtime`.
-Then rebuild with ludagoo/omarchy-mac-installer `smartroom/build-packages`.
+Then rebuild with `ludagoo/omarchy-mac-installer` `smartroom/build-packages`.
 
-GitHub Actions are disabled on this fork (no inherited workflow can publish
-anything); sync by hand with the script. `.github/workflows/smartroom-ci.yml`
-(ours) runs every package's `test/all` and `smartroom/test/all` in upstream
-`tests.yml`'s pinned Arch container on pushes to `smartroom/main`,
-`smartroom/edge` and `fix/**`, read-only and without secrets;
-`smartroom-omarchy-helpers` is compared with omacom/omarchy at its `SOURCE`
-commit. It runs once Actions are enabled. To enable: turn Actions on, then
-at once disable every inherited workflow except `SmartRoom checks`
-(`gh workflow disable`), because their files on `main` would otherwise run on
-upstream's triggers.
+Every workflow under `.github/workflows/` is `workflow_dispatch`-only (enforced
+by `test/workflows.sh`), read-only, and uses no secrets. `.github/workflows/smartroom-ci.yml`
+runs every package's `test/all` (including `smartroom-boot-os`), `test/workflows.sh`,
+and `smartroom/test/all` in upstream `tests.yml`'s pinned Arch container, comparing
+`smartroom-omarchy-helpers` against `omacom/omarchy` at its `SOURCE` commit.
+`.github/workflows/check.yml` dispatches `bin/test-ci.sh`.
 
 `omarchy-mac-first-boot` also populates the `smartroom` keyring when the
 image ships `/usr/share/pacman/keyrings/smartroom.gpg`: a SmartRoom release
-image (ludagoo/omarchy-mac-installer, PROGRAM decision 4) takes every package
+image (`ludagoo/omarchy-mac-installer`) takes every package
 from one repository signed with the SmartRoom package key, and each Mac's
 first boot makes its keyring from that directory. Stock images ship no such
 file and populate what they did before (`mac-first-boot-test.sh`,
@@ -253,7 +246,9 @@ file and populate what they did before (`mac-first-boot-test.sh`,
 
 ## Rules
 
-- Commit as the maintainer, with no co-author or assistant trailers and no
-  `Signed-off-by` (`smartroom/test/ai_attribution_lint.py` checks the tree).
-  Upstream PRs go to omacom only (never AsahiLinux), and only as drafts the
-  maintainer reviews and sends.
+- Do not add AI-attribution, co-author, or assistant trailers, or AI tool
+  credits, in code, docs, or commits (`smartroom/test/ai_attribution_lint.py`
+  checks the tree).
+- Upstream PRs go to the appropriate upstream repository (for example
+  `omacom/omarchy-mac-pkgs` for Omarchy boot/package changes) after maintainer
+  review.

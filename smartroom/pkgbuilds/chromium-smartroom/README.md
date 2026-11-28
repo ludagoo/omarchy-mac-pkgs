@@ -5,9 +5,9 @@ from Arch Linux ARM's `chromium` PKGBUILD and adds direct V4L2 decode and encode
 on Apple's AVD and AVE. There is no VA-API and no hybrid: `use_vaapi=false`,
 `use_v4l2_codec=true`.
 
-It has been built on the Studio (19 November 2026) and tested there. It has not
-been installed anywhere. Results: REPORT.md in the job directory, section
-"the room browser is built and tested".
+It is built on an aarch64 Mac Studio and shipped as a prebuilt package whose
+digest is recorded in `BUILT` and pinned in `ludagoo/omarchy-mac-installer`
+(`smartroom/room/prebuilt.sha256`).
 
 What is added to Arch Linux ARM's build:
 

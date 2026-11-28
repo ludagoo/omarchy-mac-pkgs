@@ -28,6 +28,8 @@ package() {
   local s="$srcdir/omarchy-mac-pkgs/smartroom-release"
   install -Dm0755 "$s/bin/smartroom-release" "$pkgdir/usr/bin/smartroom-release"
   install -Dm0755 "$s/bin/smartroom-legacy-paths" "$pkgdir/usr/local/sbin/smartroom-legacy-paths"
+  install -Dm0755 "$s/bin/smartroom-migrate-controller" "$pkgdir/usr/local/sbin/smartroom-migrate-controller"
+  install -Dm0644 "$s/lib/controller_legacy.py" "$pkgdir/usr/local/lib/smartroom/controller_legacy.py"
   install -Dm0644 "$s/share/release-carry.list" "$pkgdir/usr/share/smartroom/release-carry.list"
   install -Dm0644 "$s/systemd/smartroom-release-health.service" \
     "$pkgdir/usr/lib/systemd/system/smartroom-release-health.service"

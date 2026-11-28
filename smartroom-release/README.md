@@ -4,10 +4,9 @@ Update a SmartRoom room (Apple Silicon Studio or Intel Mini) to a new release as
 a trial. The room keeps the new release only if it proves healthy. If it does not,
 the room comes back on the previous release by itself, with nobody there.
 
-Design: `~/smartroom-rollback/DESIGN.md` (decisions 1 to 6). One tool on both
-lines (WS6 Studio, WS12 Mini). The Mini's older pacman/snapshot update path is
-left in place for factory restore; Room Controller status/list/restore go through
-this tool.
+One tool handles both Studio and Mini lines. The Mini's older pacman/snapshot
+update path is left in place for factory restore; Room Controller
+status/list/restore go through this tool.
 
 **Studio:** aura-try + Limine one-shot (U-Boot efivars) + Apple watchdog.  
 **Mini:** Limine one-shot (NVRAM) + iTCO_wdt/softdog; health service feeds
@@ -16,6 +15,19 @@ this tool.
 **Old Mini migrate:** `smartroom-release migrate-check` then `migrate RELEASE`
 (or `bin/smartroom-release-migrate-bootstrap` over SSH). Installs the release
 beside the live `@`, arms a trial, keeps `@` until `confirm-migration`.
+
+**Room Controller path migration:** `smartroom-migrate-controller` and
+`lib/controller_legacy.py` move a Room Controller package that already ships the
+`smartroom_controller` module off the pre-rename unit/directory/config paths
+(both during `stage` on the trial root and live at boot). While a box still runs
+an unrenamed package, image drop-ins are mirrored into the pre-rename unit
+drop-in directory and cleaned up once migrated.
+
+**Pending hand-change hold:** `stage` / `update` checks
+`/var/lib/smartroom/integrity/hand-changes-pending.json` (and the legacy
+`/var/lib/smartroomos/integrity/hand-changes-pending.json` fallback) before
+staging. Any unacknowledged pending entry—or malformed/unreadable JSON
+(fail-closed)—refuses the update with reason `hand-changes`.
 
 ## What a release is
 
@@ -80,7 +92,7 @@ Every place a root comes from runs it, and a root that fails is refused:
 
 Any refusal of `stage`/`update` after it has moved the previous release's boot files off the ESP puts them back, so the room keeps its one fallback.
 
-`check-kept [--json] [--max-age S]` runs the invariant on every kept root this room could roll back or restore to (not the running root, which integrity checks). The result is cached in `/var/lib/smartroom/release-kept-roots.json` and shown, as information, in `status --json` (`keptRootsCheck`, and `rootCheck` on each release row); `status` never walks a root. `smartroom-integrity`'s live check runs it at most every six hours. Rollback and restore do not refuse on it yet. When another `smartroom-release` holds the btrfs top level (an update receiving its root), `check-kept` does not wait: it prints `busy: true` with `ok: null`, caches nothing, and the next run checks.
+`check-kept [--json] [--max-age S]` runs the invariant on every kept root this room could roll back or restore to (not the running root, which integrity checks). The result is cached in `/var/lib/smartroom/release-kept-roots.json` and shown, as information, in `status --json` (`keptRootsCheck`, and `rootCheck` on each release row); `status` never walks a root. `smartroom-integrity`'s live check runs it at most every six hours. Rollback and restore do not refuse on it. When another `smartroom-release` holds the btrfs top level (an update receiving its root), `check-kept` does not wait: it prints `busy: true` with `ok: null`, caches nothing, and the next run checks.
 
 Every command that uses the btrfs top level (`stage`, `rollback`, `restore`, prune, `discard`, `build-release`, `doctor`, `migrate-confirm`, `check-kept`) takes one exclusive lock first, a flock on `/run/smartroom-release/top.lock`. The holder mounts the top level at `/run/smartroom-release/top` and unmounts it when done, so no process unmounts it under another. A mount left by a killed holder is taken over and unmounted by the next one.
 
@@ -90,7 +102,7 @@ The firmware's `check-image`, the installer's `desk-check`, `smartroom-integrity
 
 A trial requires the room pages when the box is adopted and has saved display settings. A room page is a kiosk Chromium main process of the Room Controller user whose URL names a room role (`?role=presentationDisplay`). A real room requires a page when a DRM display is connected. A test unit (`/etc/smartroom/test-room` names this machine) requires a page even with no DRM connector, because its screens are Hyprland headless outputs. A box that is not adopted, or adopted with no saved display settings, does not require pages. There is no switch. An old `require_room_pages` line in `release.conf` is ignored.
 
-After the quiet window, and only then, health asks the Room Controller (`POST http://127.0.0.1:8790/local/display-self-test`, port from `agent.json` `localControlPort`) to power the configured projector and TVs, check each is connected, showing a non-black picture and reporting itself on, then restore the power and blank it found. The same request runs once just before `update` and `rollback`, and that result is the baseline (`/var/lib/smartroom/display-baseline.json`, also on the trial record). A display that already failed in the baseline does not fail this release. A display that fails and was fine, or absent, in the baseline fails the trial (`display-self-test`). A Room Controller with no such route is `skipped: unavailable` and does not fail the trial. A skipped baseline does not excuse a later failure.
+After the quiet window, and only then, health asks the Room Controller (`POST http://127.0.0.1:8790/local/display-self-test`, port from `room-controller.json` `localControlPort`) to power the configured projector and TVs, check each is connected, showing a non-black picture and reporting itself on, then restore the power and blank it found. The same request runs once just before `update` and `rollback`, and that result is the baseline (`/var/lib/smartroom/display-baseline.json`, also on the trial record). A display that already failed in the baseline does not fail this release. A display that fails and was fine, or absent, in the baseline fails the trial (`display-self-test`). A Room Controller with no such route is `skipped: unavailable` and does not fail the trial. A skipped baseline does not excuse a later failure.
 
 ## Rollback ownership
 
@@ -197,7 +209,9 @@ Controller reboots the room itself after `restore`.
   counter is added.
 - Releases are full streams. Incremental streams (`parent`) are in the manifest
   but not used yet.
-- The ESP holds at most three boot sets (configured, previous, trial), about 230 MB.
+- The ESP holds only the configured boot set and one fallback (previous, or
+  trial while a trial is staged); older kept releases' boot files live on btrfs
+  at `/var/lib/smartroom/boot-store/<id>/` with sha256 verification.
 - A bad boot image plus a bad kernel image in the same trial is untested: the
   unconsumed Limine one-shot could send the fallback boot into the trial entry without
   the trial watchdog. Release builds check both files, so this needs two faults at once.
@@ -222,5 +236,6 @@ Controller reboots the room itself after `restore`.
 `test/all` runs the whole path on a directory tree with a fake `btrfs`, a fake clock and
 a real gpg key. `test/test_root_invariant.py` holds the invariant's cases (fake roots with
 planted owners, synthetic btrfs send streams, real owners in a user namespace) and the
-refusals of build-release, stage and the trial on both lines. The hardware cycle on a Studio is described in the ws6 report in the
-firmware repo (`docs/update-rollback.md`).
+refusals of build-release, stage and the trial on both lines. `test/test_migrate_controller.py`
+covers Room Controller migration, mirrored drop-ins, and live systemd transitions. The hardware
+cycle on a Studio is described in the firmware repo (`docs/update-rollback.md`).

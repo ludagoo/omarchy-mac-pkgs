@@ -193,6 +193,26 @@ rewrite_env_files() {
   done
 }
 
+migrate_room_controller() {
+  # Old unit, directory and config, once the package itself has the new name.
+  local script="" candidate
+  for candidate in \
+    "$(dirname "$(readlink -f "$0")")/smartroom-migrate-controller" \
+    "$root/usr/local/sbin/smartroom-migrate-controller" \
+    /usr/local/sbin/smartroom-migrate-controller
+  do
+    [[ -f $candidate ]] || continue
+    script=$candidate
+    break
+  done
+  [[ -n $script ]] || return 0
+  if [[ -n $root && $root != / ]]; then
+    python3 "$script" --root "$root" boot
+  else
+    python3 "$script" boot
+  fi
+}
+
 install_legacy_commands() {
   has_old_state || return 0
   local dir new="smartroom-snapshot" old="smartroomos-snapshot"
@@ -242,4 +262,5 @@ else
 fi
 rewrite_env_files
 install_legacy_commands
+migrate_room_controller
 log "$mode done"
