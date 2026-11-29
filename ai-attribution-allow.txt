@@ -4,7 +4,6 @@ path	(^|/)ai-attribution-allow\.txt$	this list
 path	^smartroom/pkgbuilds/chromium-smartroom/sr-00[0-9][0-9]-[^/]*\.patch$	pinned recipe: the shipped package's PKGBUILD hashes these patches, so their Assisted-by lines go at the next Chromium rebuild
 root	smartroom	our package and room tree; upstream Omarchy stays out of this lint
 root	smartroom-boot-os	our boot tool
-root	smartroom-release	our release tool
 root	CARRY.md	our carry notes
 root	README.md	fork overview
 root	AGENTS.md	fork contributor guide

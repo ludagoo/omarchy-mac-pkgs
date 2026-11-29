@@ -12,7 +12,7 @@ for package in omarchy-mac omarchy-mac-boot smartroom-boot-os smartroom-omarchy-
   bash "$ROOT/$package/test/all"
 done
 
-# smartroom/test/all also runs smartroom-release/test/all.
+# smartroom-release builds from smartroomcontrollerfirmware; smartroom/test/all checks its recipe.
 echo "test-ci: smartroom/test/all"
 bash "$ROOT/smartroom/test/all"
 echo "test-ci: passed"
