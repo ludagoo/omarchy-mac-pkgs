@@ -37,10 +37,17 @@ boot chain boots the previous release by itself.
   smartroom-release channel production              trust the production key only, at once
   smartroom-release channel return RELEASE [--reboot]
                                                     production again: trial the kept home root
+  smartroom-release become-room (--dry-run | --yes) a backup server becomes a room: stop the
+                                                    server, drop its profile and the server-role mark
 
 RELEASE is a directory holding manifest.json (see README.md), or an https URL
 of one. Nothing here asks a question. Exit status is non-zero on error; with
 --json an error is {"error": {"code": ..., "message": ...}} on stdout.
+
+Server role: a machine with /etc/smartroom/server-role runs the SmartRoom
+server, not a room. update, stage, arm, rollback, restore, migrate and
+channel dev|production|return refuse there (exit 4, code "server-role")
+unless --allow-server-role is given by hand; become-room ends the role.
 
 How a trial is one-shot at every layer:
   Studio aura-try  ESP file aura-try ("armed", newline, path, newline). aura
@@ -66,6 +73,7 @@ import contextlib
 import dataclasses
 import errno
 import fcntl
+import fnmatch
 import hashlib
 import json
 import os
@@ -187,10 +195,11 @@ DEFAULTS = {
 
 
 class Fail(Exception):
-    def __init__(self, message: str, code: str = "tool-failed"):
+    def __init__(self, message: str, code: str = "tool-failed", status: int = 1):
         super().__init__(message)
         self.message = message
         self.code = code
+        self.status = status
 
 
 # --------------------------------------------------------------------------
@@ -733,6 +742,46 @@ class Host:
             return boot
         return efi
 
+    # services --------------------------------------------------------------
+    UNIT_DIRS = ("/etc/systemd/system", "/run/systemd/system", "/usr/local/lib/systemd/system",
+                 "/usr/lib/systemd/system")
+
+    def units_matching(self, patterns: Iterable[str]) -> list[str]:
+        """Unit files matching PATTERNS, and on a live system the loaded units too."""
+        patterns = tuple(patterns)
+        names = set()
+        for directory in self.UNIT_DIRS:
+            for pattern in patterns:
+                names.update(f.name for f in self.p(directory).glob(pattern) if not f.is_dir())
+        if not self.prefix:
+            listed = self.run(["systemctl", "list-units", "--all", "--plain", "--no-legend", "--no-pager",
+                               *patterns], check=False).stdout.decode(errors="replace")
+            for line in listed.splitlines():
+                fields = line.split()
+                if fields and any(fnmatch.fnmatchcase(fields[0], p) for p in patterns):
+                    names.add(fields[0])
+        return sorted(n for n in names if "@." not in n)
+
+    def unit_state(self, unit: str) -> tuple[bool, bool]:
+        """(active, enabled). Under a prefix nothing runs; enabled is a wants/requires link."""
+        if self.prefix:
+            links = [link for kind in ("wants", "requires")
+                     for link in self.p("/etc/systemd/system").glob(f"*.{kind}/{unit}")]
+            return False, bool(links)
+        active = self.run(["systemctl", "is-active", "--quiet", unit], check=False).returncode == 0
+        enabled = self.run(["systemctl", "is-enabled", unit], check=False).stdout.decode().strip()
+        return active, enabled in ("enabled", "enabled-runtime", "linked", "linked-runtime")
+
+    def stop_and_disable(self, unit: str) -> None:
+        if self.prefix:
+            for kind in ("wants", "requires"):
+                for link in self.p("/etc/systemd/system").glob(f"*.{kind}/{unit}"):
+                    link.unlink()
+            return
+        self.run(["systemctl", "stop", unit])
+        # A unit whose file is gone has nothing to disable; the check after says if it is still on.
+        self.run(["systemctl", "disable", unit], check=False)
+
     def line(self) -> str:
         """studio (Apple Silicon / aura) or mini (Intel T2 / Limine-only)."""
         if self.p("/etc/smartroom/omarchy-base").is_file():
@@ -1260,6 +1309,23 @@ def load_state(host: Host) -> dict:
 def save_state(host: Host, state: dict) -> None:
     state["events"] = state.get("events", [])[-EVENTS_KEEP:]
     write_atomic(state_path(host), (json.dumps(state, indent=2, sort_keys=True) + "\n").encode())
+
+
+@contextlib.contextmanager
+def release_lock(host: Host, wait: Optional[float] = None):
+    """Exclusive flock on RUN_DIR/top.lock without mounting the btrfs top level."""
+    if host._top is not None:
+        yield
+        return
+    run_dir = host.p(RUN_DIR)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    fd = os.open(run_dir / "top.lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        take_lock(fd, TOP_LOCK_WAIT if wait is None else wait,
+                  "another smartroom-release is running")
+        yield
+    finally:
+        os.close(fd)
 
 
 def take_lock(fd: int, wait: float, busy: str) -> None:
@@ -2602,6 +2668,7 @@ def status_doc(host: Host, state: dict) -> dict:
         "events": state.get("events", [])[-20:],
     }
     doc["release"]["root_check"] = state.get("root_check")
+    doc["serverRole"] = is_server_role(host)
     chan = load_channel(host)
     doc["channel"] = {"channel": chan["channel"], "home": _home_brief(chan["home"])}
     kept = load_kept_check(host)
@@ -2709,6 +2776,8 @@ def cmd_status(host: Host, args) -> int:
     print(f"running    {rel['running']} ({rel['boot']} boot, root {doc['running']['entry']})")
     print(f"configured {rel['configured']}")
     print(f"previous   {rel['previous'] or '-'}")
+    if doc["serverRole"]:
+        print(f"role       server ({SERVER_ROLE_FILE}): room-channel updates are refused")
     trial = doc["trial"]
     print(f"trial      {trial['phase'] + ' ' + str(trial['target']) if trial else '-'}")
     if rel["last_result"]:
@@ -3245,6 +3314,201 @@ def cmd_channel(host: Host, args) -> int:
             print(f"{key:<17} {json.dumps(value, sort_keys=True) if isinstance(value, dict) else value}")
     if args.action == "return" and out.get("accepted") and args.reboot:
         host.reboot()
+    return 0
+
+
+# --------------------------------------------------------------------------
+# server role: a machine that runs the SmartRoom server refuses room-channel updates
+
+SERVER_ROLE_FILE = "/etc/smartroom/server-role"
+SERVER_ROLE_OVERRIDE = "--allow-server-role"
+SERVER_ROLE_EXIT = 4
+# Every command that changes which root boots next, or which release key is trusted.
+SERVER_ROLE_GUARDED = ("update", "stage", "arm", "rollback", "restore", "migrate")
+SERVER_ROLE_GUARDED_CHANNEL = ("dev", "production", "return")
+# The server and its CI runners (smartroom-runner-install). A room runs neither.
+SERVER_UNIT_PATTERNS = ("smartroom-server*.service", "smartroom-server*.timer",
+                        "smartroom-runner-*.service", "smartroom-runner-*.timer")
+SERVER_PROFILE = "server"
+EXTRAS_DIR = "/etc/smartroom/extras.d"
+SERVER_DATA = ("/opt/smartroom-server", "/srv/smartroom-server", "/var/lib/smartroom-server",
+               "/opt/smartroom-server-production", "/var/lib/smartroom-server-production")
+
+
+def is_server_role(host: Host) -> bool:
+    """Anything at the marker path counts, even a broken link: refusing is the safe side."""
+    return os.path.lexists(host.p(SERVER_ROLE_FILE))
+
+
+def server_role_guarded(args) -> Optional[str]:
+    """The command as the operator would name it, when it is a room-channel change."""
+    if args.command in SERVER_ROLE_GUARDED:
+        return args.command
+    if args.command == "channel" and args.action in SERVER_ROLE_GUARDED_CHANNEL:
+        return f"channel {args.action}"
+    return None
+
+
+def server_role_guard(host: Host, args) -> None:
+    what = server_role_guarded(args)
+    if not what or not is_server_role(host):
+        return
+    if getattr(args, "allow_server_role", False):
+        print(f"smartroom-release: {SERVER_ROLE_FILE} is present; {what} goes on because "
+              f"{SERVER_ROLE_OVERRIDE} was given", file=sys.stderr)
+        return
+    raise Fail(f"this machine runs the SmartRoom server ({SERVER_ROLE_FILE} is present): {what} is a "
+               f"room-channel change and is refused. Give {SERVER_ROLE_OVERRIDE} to do it once by hand, "
+               f"or run 'smartroom-release become-room --yes' to make this machine a room",
+               "server-role", SERVER_ROLE_EXIT)
+
+
+def _enables_server_profile(line: str) -> bool:
+    parts = line.split()
+    return parts in (["profile", SERVER_PROFILE], ["profile", "=", SERVER_PROFILE], [SERVER_PROFILE])
+
+
+def server_extras(host: Host) -> list[Path]:
+    """extras.d files that enable the server profile (the parser of integrity_drift.load_enabled)."""
+    directory = host.p(EXTRAS_DIR)
+    found = []
+    if directory.is_dir():
+        for path in sorted(directory.glob("*.conf")):
+            if path.name.startswith(".") or not path.is_file():
+                continue
+            with contextlib.suppress(OSError, UnicodeDecodeError):
+                if any(_enables_server_profile(line) for line in path.read_text(encoding="utf-8").splitlines()):
+                    found.append(path)
+    return found
+
+
+def _rel(host: Host, path: Path) -> str:
+    return "/" + str(path.relative_to(host.p("/"))) if host.prefix else str(path)
+
+
+def server_survey(host: Host) -> dict:
+    units = []
+    for unit in host.units_matching(SERVER_UNIT_PATTERNS):
+        active, enabled = host.unit_state(unit)
+        units.append({"unit": unit, "active": active, "enabled": enabled})
+    return {"serverRole": is_server_role(host), "units": units,
+            "extras": [_rel(host, path) for path in server_extras(host)]}
+
+
+def server_leftovers(survey: dict) -> list[str]:
+    """What still makes this machine a server; empty is a clean room."""
+    out = [f"{u['unit']} is {'active' if u['active'] else 'enabled'}"
+           for u in survey["units"] if u["active"] or u["enabled"]]
+    out += [f"{path} enables the {SERVER_PROFILE} profile" for path in survey["extras"]]
+    if survey["serverRole"]:
+        out.append(f"{SERVER_ROLE_FILE} is present")
+    return out
+
+
+def drop_server_profile(path: Path) -> None:
+    text = path.read_text(encoding="utf-8")
+    kept = [line for line in text.splitlines(keepends=True) if not _enables_server_profile(line)]
+    if "".join(kept).strip() == "":
+        path.unlink()
+        fsync_dir(path.parent)
+        return
+    write_atomic(path, "".join(kept).encode(), stat.S_IMODE(path.stat().st_mode))
+
+
+def unit_role(host: Host) -> str:
+    """As integrity_drift.read_unit_role: room unless the file says test."""
+    with contextlib.suppress(OSError, UnicodeDecodeError):
+        for line in host.p("/etc/smartroom/unit-role").read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#"):
+                return line if line in ("room", "test") else "room"
+    return "room"
+
+
+def become_room(host: Host, dry_run: bool, confirmed: bool) -> dict:
+    if not dry_run and not confirmed:
+        raise Fail("become-room stops the server on this machine; give --yes to do it, "
+                   "or --dry-run to see what it would do", "not-confirmed")
+    if not dry_run:
+        require_root(host)
+    marker = host.p(SERVER_ROLE_FILE)
+    if marker.is_dir() and not marker.is_symlink():
+        raise Fail(f"{SERVER_ROLE_FILE} is a directory, not the server-role mark; inspect it by hand", "unsafe")
+    def _notes_for(role: str) -> list[str]:
+        notes = []
+        if role != "room":
+            notes.append(f"unit role is {role} (/etc/smartroom/unit-role); a production room is room")
+        data = [d for d in SERVER_DATA if host.p(d).exists()]
+        if data:
+            notes.append("server data is left in place and is not carried by the next update: " + " ".join(data))
+        if not host.p("/opt/smartroom/room-controller").is_dir():
+            notes.append("the Room Controller is not installed (/opt/smartroom/room-controller)")
+        return notes
+
+    def _plan(survey: dict) -> tuple[list[str], str, list[str]]:
+        steps = [f"stop and disable {u['unit']}" for u in survey["units"] if u["active"] or u["enabled"]]
+        steps += [f"drop the {SERVER_PROFILE} profile from {path}" for path in survey["extras"]]
+        if survey["serverRole"]:
+            steps.append(f"remove {SERVER_ROLE_FILE}")
+        role = unit_role(host)
+        return steps, role, _notes_for(role)
+
+    if dry_run:
+        state = load_state(host) if state_path(host).is_file() else None
+        if state is not None and (trial_pending(state) or state.get("trial")):
+            raise Fail("a release trial is pending; let it end (or discard it) before become-room", "trial-pending")
+        survey = server_survey(host)
+        steps, role, notes = _plan(survey)
+        return {"dryRun": True, "serverRole": survey["serverRole"], "unitRole": role, "steps": steps,
+                "notes": notes, "changed": False, "clean": not steps}
+
+    with release_lock(host):
+        state = load_state(host) if state_path(host).is_file() else None
+        if state is not None and (trial_pending(state) or state.get("trial")):
+            raise Fail("a release trial is pending; let it end (or discard it) before become-room", "trial-pending")
+        survey = server_survey(host)
+        steps, role, notes = _plan(survey)
+        doc = {"dryRun": False, "serverRole": survey["serverRole"], "unitRole": role, "steps": steps,
+               "notes": notes, "changed": False, "clean": not steps}
+        if not steps:
+            return doc
+        # The mark goes last: until every server unit is off, the machine still refuses room updates.
+        for unit in survey["units"]:
+            if unit["active"] or unit["enabled"]:
+                host.stop_and_disable(unit["unit"])
+        for path in server_extras(host):
+            drop_server_profile(path)
+        if survey["serverRole"]:
+            remaining = server_leftovers({**server_survey(host), "serverRole": False})
+            if remaining:
+                raise Fail("become-room stopped before removing the server-role mark: " + "; ".join(remaining),
+                           "not-clean")
+            marker.unlink()
+            fsync_dir(marker.parent)
+        doc["changed"] = True
+        remaining = server_leftovers(server_survey(host))
+        if remaining:
+            raise Fail("this machine is not a clean room yet: " + "; ".join(remaining), "not-clean")
+        doc["clean"] = True
+        if state is not None:
+            event(host, state, "became-room", steps=len(steps))
+            save_state(host, state)
+        return doc
+
+
+def cmd_become_room(host: Host, args) -> int:
+    doc = become_room(host, args.dry_run, args.yes)
+    if args.json:
+        print(json.dumps(doc, sort_keys=True))
+        return 0
+    if not doc["steps"]:
+        print("already a room: no server unit is on, no server profile is enabled, no server-role mark")
+    for step in doc["steps"]:
+        print(f"{'would ' if doc['dryRun'] else ''}{step}")
+    for note in doc["notes"]:
+        print(f"note: {note}")
+    if doc["changed"]:
+        print("this machine is a room: room-channel updates are allowed")
     return 0
 
 
@@ -4683,15 +4947,19 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("release")
         p.add_argument("--unsigned", action="store_true", help="development only: skip the signature check")
         p.add_argument("--reboot", action="store_true")
+        allow_server_role(p)
     p = sub.add_parser("arm")
     p.add_argument("--reboot", action="store_true")
+    allow_server_role(p)
     p = sub.add_parser("rollback")
     p.add_argument("--reboot", action="store_true")
+    allow_server_role(p)
     sub.add_parser("discard")
     sub.add_parser("health-run")
     p = sub.add_parser("restore")
     p.add_argument("number", type=int)
     p.add_argument("--no-reboot", action="store_true")
+    allow_server_role(p)
     p = sub.add_parser("build-release")
     p.add_argument("--id", required=True)
     p.add_argument("--out", required=True)
@@ -4719,6 +4987,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--unsigned", action="store_true")
     p.add_argument("--reboot", action="store_true")
     p.add_argument("--force", action="store_true", help="override non-fatal preflight refusals (still refuses wrong line)")
+    allow_server_role(p)
     sub.add_parser("confirm-migration")
     p = sub.add_parser("esp-migrate")
     p.add_argument("--esp-hold", help=f"parked ESP files directory (default {ESP_HOLD_DEFAULT})")
@@ -4733,7 +5002,18 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "return":
             a.add_argument("release")
             a.add_argument("--reboot", action="store_true")
+        if name in SERVER_ROLE_GUARDED_CHANNEL:
+            allow_server_role(a)
+    p = sub.add_parser("become-room", help="a backup server becomes a room (needs --yes; --dry-run shows the steps)")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="say what would change; change nothing")
+    mode.add_argument("--yes", action="store_true", help="do it")
     return parser
+
+
+def allow_server_role(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(SERVER_ROLE_OVERRIDE, action="store_true",
+                        help=f"go on although {SERVER_ROLE_FILE} marks this machine a server (by hand only)")
 
 
 COMMANDS = {
@@ -4742,6 +5022,7 @@ COMMANDS = {
     "build-release": cmd_build_release, "migrate": cmd_migrate, "migrate-check": cmd_migrate_check,
     "confirm-migration": cmd_confirm_migration, "esp-migrate": cmd_esp_migrate,
     "check-root": cmd_check_root, "check-kept": cmd_check_kept, "channel": cmd_channel,
+    "become-room": cmd_become_room,
 }
 
 
@@ -4751,12 +5032,13 @@ def main(argv: Optional[list[str]] = None, host: Optional[Host] = None) -> int:
     args.json = bool(args.json or getattr(args, "json_sub", False) or getattr(args, "json_action", False))
     host = host or Host(args.prefix)
     try:
+        server_role_guard(host, args)
         return COMMANDS[args.command](host, args)
     except Fail as exc:
         if args.json:
             print(json.dumps({"error": {"code": exc.code, "message": exc.message}}))
         print(f"smartroom-release: {exc.message}", file=sys.stderr)
-        return 1
+        return exc.status
 
 
 if __name__ == "__main__":

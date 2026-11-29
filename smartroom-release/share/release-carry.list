@@ -47,10 +47,19 @@
 # Room-specific health settings, if the room has any.
 /etc/smartroom/release.conf
 /etc/smartroomos/release.conf
+# A server's mark: a machine that runs the SmartRoom server refuses room-channel
+# updates (smartroom-release become-room removes it). Carried so an update given
+# --allow-server-role by hand leaves the machine a server.
+/etc/smartroom/server-role
 # A test room's mark (TEST-ONLY machines; absent on every production room): only
 # with it do the test tools put fake cameras with real camera names on this room.
 /etc/smartroom/test-room
 /etc/smartroomos/test-room
+# Which kind of unit this is, and which declared-extra profiles it uses.
+# The profile files ship in the image. Their contents are carried only when
+# the role is test (see carry_declared_extras).
+/etc/smartroom/unit-role
+/etc/smartroom/extras.d
 # Per-room Cloudflare tunnel token (presence only on the room; never in images).
 # Carry the directory so a rollback to a release without the tunnel unit still
 # keeps the token file for the next update that restores the unit.
