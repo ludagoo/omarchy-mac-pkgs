@@ -1,42 +1,45 @@
 # SmartRoom: update a Studio or Intel Mini to a new release as a watchdog-guarded
 # trial (aura-try on Studio; Limine one-shot + iTCO/softdog on Mini). Keep it only
 # if the room proves healthy; otherwise the previous release boots by itself.
-# Also: migrate an old Mini install onto the release system (smartroom-release/).
+# Also: migrate an old Mini install onto the release system. Source and tests live
+# in ludagoo/smartroomcontrollerfirmware (overlay/, test/smartroom-release/).
 pkgname=smartroom-release
-pkgver=${SMARTROOM_MAC_PKGS_DATE:?set by smartroom/build-packages}
+pkgver=${SMARTROOM_FIRMWARE_DATE:?set by smartroom/build-packages}
 pkgrel=1
 pkgdesc='Trial-boot update and automatic rollback for Studio and Intel Mini rooms'
 arch=('any')
-url='https://github.com/ludagoo/omarchy-mac-pkgs'
+url='https://github.com/ludagoo/smartroomcontrollerfirmware'
 license=('MIT')
 makedepends=('git')
 depends=('python' 'btrfs-progs' 'zstd' 'gnupg' 'curl' 'systemd' 'iproute2' 'util-linux' 'sudo')
 checkdepends=('tar' 'sudo')
-_commit=${SMARTROOM_MAC_PKGS_COMMIT:?set by smartroom/build-packages}
-source=("omarchy-mac-pkgs::git+https://github.com/ludagoo/omarchy-mac-pkgs.git#commit=${_commit}")
+_repo=${SMARTROOM_FIRMWARE_REPO:-https://github.com/ludagoo/smartroomcontrollerfirmware.git}
+_commit=${SMARTROOM_FIRMWARE_COMMIT:?set by smartroom/build-packages}
+source=("smartroom-firmware::git+${_repo}#commit=${_commit}")
 sha256sums=('SKIP')
 
 prepare() {
-  [[ $(git -C "$srcdir/omarchy-mac-pkgs" rev-parse HEAD) == "$_commit" ]]
+  [[ $(git -C "$srcdir/smartroom-firmware" rev-parse HEAD) == "$_commit" ]]
 }
 
 check() {
-  "$srcdir/omarchy-mac-pkgs/smartroom-release/test/all"
+  "$srcdir/smartroom-firmware/test/smartroom-release/all"
 }
 
 package() {
-  local s="$srcdir/omarchy-mac-pkgs/smartroom-release"
-  install -Dm0755 "$s/bin/smartroom-release" "$pkgdir/usr/bin/smartroom-release"
-  install -Dm0755 "$s/bin/smartroom-legacy-paths" "$pkgdir/usr/local/sbin/smartroom-legacy-paths"
-  install -Dm0755 "$s/bin/smartroom-migrate-controller" "$pkgdir/usr/local/sbin/smartroom-migrate-controller"
-  install -Dm0644 "$s/lib/controller_legacy.py" "$pkgdir/usr/local/lib/smartroom/controller_legacy.py"
-  install -Dm0644 "$s/share/release-carry.list" "$pkgdir/usr/share/smartroom/release-carry.list"
-  install -Dm0644 "$s/systemd/smartroom-release-health.service" \
+  local firmware="$srcdir/smartroom-firmware"
+  local overlay="$firmware/overlay"
+  install -Dm0755 "$overlay/usr/bin/smartroom-release" "$pkgdir/usr/bin/smartroom-release"
+  install -Dm0755 "$overlay/usr/local/sbin/smartroom-legacy-paths" "$pkgdir/usr/local/sbin/smartroom-legacy-paths"
+  install -Dm0755 "$overlay/usr/local/sbin/smartroom-migrate-controller" "$pkgdir/usr/local/sbin/smartroom-migrate-controller"
+  install -Dm0644 "$overlay/usr/local/lib/smartroom/controller_legacy.py" "$pkgdir/usr/local/lib/smartroom/controller_legacy.py"
+  install -Dm0644 "$overlay/usr/share/smartroom/release-carry.list" "$pkgdir/usr/share/smartroom/release-carry.list"
+  install -Dm0644 "$overlay/usr/lib/systemd/system/smartroom-release-health.service" \
     "$pkgdir/usr/lib/systemd/system/smartroom-release-health.service"
-  install -Dm0644 "$s/systemd/smartroom-legacy-paths.service" \
+  install -Dm0644 "$overlay/usr/lib/systemd/system/smartroom-legacy-paths.service" \
     "$pkgdir/usr/lib/systemd/system/smartroom-legacy-paths.service"
-  install -Dm0644 "$s/README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
-  install -Dm0644 "$srcdir/omarchy-mac-pkgs/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm0644 "$firmware/docs/smartroom-release.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm0644 "$firmware/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -d "$pkgdir/usr/lib/systemd/system/sysinit.target.wants"
   ln -s ../smartroom-release-health.service \
     "$pkgdir/usr/lib/systemd/system/sysinit.target.wants/smartroom-release-health.service"

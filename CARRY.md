@@ -86,31 +86,40 @@ serves it from the release's signed `[smartroom-release]` repository. A room
 takes a new build only when it switches to the release that contains it
 (`smartroom-release-repo switch`); nothing pulls it from a live repository.
 
-`smartroom-release/` (recipe `smartroom/pkgbuilds/smartroom-release`) is the Studio and Mini update
-and rollback tool built on aura's trial boot (`aura-try`); see its README. It installs a
+`smartroom-release` (recipe `smartroom/pkgbuilds/smartroom-release`) is the Studio and Mini update
+and rollback tool built on aura's trial boot (`aura-try`); see `docs/smartroom-release.md` in
+ludagoo/smartroomcontrollerfirmware, installed as its README. Its source and unit tests live
+canonically in that repository (`overlay/`, `test/smartroom-release/`); this fork carries only the
+recipe, which builds the package from a pinned firmware commit, and
+`smartroom/test/smartroom-release-recipe-test.sh`, which checks that recipe and that no copy of the
+tree is back here. It installs a
 release's root and boot set beside the running one, boots it once under aura's 178 s
 hardware watchdog, and keeps it only when the room proves healthy (Room Controller
 connected, network up, no screen lost, five quiet minutes inside fifteen); otherwise aura
 boots the previous set by itself.
-`smartroom-release/test/all` runs the whole path offline with a fake `btrfs` and a fake clock.
-It also holds the root invariant, `smartroom-release check-root` (2026-11-24): the one rule for every root a room can boot (no system path a login id or the Room Controller user owns, root-owned system dirs and sudoers, `visudo -c`). `build-release` refuses to send or sign a root that fails it, `stage` refuses to arm one, and the trial's `health-run` rolls back a trial that fails it (`unsafe-root`). The firmware's image checks and integrity report and the installer's `desk-check` call this command; the firmware's `overlay/usr/bin/smartroom-release` stays a byte copy. `build-release --source-path` makes the Studio release from a built image (installer `smartroom/release-pack`).
+The firmware's `test/smartroom-release/all` runs the whole path offline with a fake `btrfs` and a fake clock.
+It also holds the root invariant, `smartroom-release check-root` (2026-11-24): the one rule for every root a room can boot (no system path a login id or the Room Controller user owns, root-owned system dirs and sudoers, `visudo -c`). `build-release` refuses to send or sign a root that fails it, `stage` refuses to arm one, and the trial's `health-run` rolls back a trial that fails it (`unsafe-root`). The firmware's image checks and integrity report and the installer's `desk-check` call this command; the package installs the firmware's `overlay/usr/bin/smartroom-release` unchanged, so the image and the package carry one file. `build-release --source-path` makes the Studio release from a built image (installer `smartroom/release-pack`).
 
 #### smartroom-release: the process
 
-- **What we carry and why.** One package of ours, no upstream file touched. Nothing in
+- **What we carry and why.** One package recipe of ours, no upstream file touched. Nothing in
   Omarchy or Asahi trials a boot set under aura; this is how a Studio gets updates and an
   automatic rollback with no person. It rides only on `smartroom/edge`, because `aura`
   (the enrolled first stage and its `aura-try` marker) exists only on the edge line.
 - **How to rebuild it reproducibly.** It is a Python script plus data files, `arch=any`, built
-  from this repository at one commit by ludagoo/omarchy-mac-installer `smartroom/build-packages`
-  (`smartroom-release` is in its package list): `pkgver` is the commit date, `_commit` the
-  commit. `check()` runs `smartroom-release/test/all` (needs `python3`, `tar`, `zstd`, `gpg`, `visudo`).
+  from ludagoo/smartroomcontrollerfirmware at one commit by ludagoo/omarchy-mac-installer
+  `smartroom/build-packages` (`smartroom-release` is in its package list), which sets
+  `SMARTROOM_FIRMWARE_COMMIT` (`_commit`), `SMARTROOM_FIRMWARE_DATE` (`pkgver`, the commit date)
+  and optionally `SMARTROOM_FIRMWARE_REPO` (default the GitHub repository). `prepare()` refuses a
+  checkout at another commit; `check()` runs the firmware's `test/smartroom-release/all` (needs
+  `python3`, `tar`, `zstd`, `gpg`, `visudo`). Change the tool, its tests or its README in the
+  firmware, then move the pin; change only the recipe here.
 - **How to re-sync.** There is no upstream. Three things outside it can move and are the
   reason to re-test: aura's `trial.rs` (marker format `armed\n<path>\n`, the `chosen/aurora,trial`
   property, the 10 s fall-back), omarchy-mac-boot's Limine entry layout (`limine.conf`'s kernel entry
   and its `LoaderEntryOneShot` behaviour through U-Boot's `ubootefi.var`), and the Room Controller's
   snapshot-helper contract (`fw/docs/room-snapshots-contract.md`). After bumping `aura` or
-  `omarchy-mac-boot`, run `smartroom-release/test/all` and one hardware cycle
+  `omarchy-mac-boot`, run the firmware's `test/smartroom-release/all` and one hardware cycle
   (`fw/docs/update-rollback.md`: a good release, an unhealthy one, a bad UKI).
 - **How it gets into a pinned release.** A release pins exact package versions:
   the image build records this package's file name and sha256 in the image's package list like
@@ -188,8 +197,8 @@ headless room needs; everything else is kept unchanged from upstream `main`
 | 5 | `smartroom/pkgbuilds/`: the omacom/omarchy-pkgs recipe for `omarchy-mac-boot`, unchanged except source (this fork), `depends` (`smartroom-omarchy-helpers` + `sudo` instead of `omarchy`; `asahi-scripts` as the stable 20261104-1 has it) and pkgver/_commit from the build; and the helpers' recipe | omacom builds its packages in omarchy-pkgs from omacom main; ours build from this fork | No (ours) | Never |
 | 6 | `smartroom-boot-os/` and its recipe: `smartroom-boot-os macos\|firmware [--once] [--reboot]`, supporting Apple Silicon (`aurora-bless`) and Intel T2 `Macmini8,1` (`efibootmgr` + `efivarfs`) | Zoom-room Macs switch between SmartRoom Firmware and macOS (Zoom Rooms) from Linux with no macOS password. Apple Silicon uses `aurora-bless` (`boot-volume` / `alt-boot-volume`); Intel T2 uses `efibootmgr` (`BootOrder` / `BootNext`), creates a missing SmartRoom entry, reconstructs a missing macOS `Boot####` entry from `/boot/smartroomos/macos-boot-device.bin` when `bless` overwrote `Boot0080`, and syncs Apple `efi-boot-device*` / `efi-boot-next*` efivars when present | No (ours) | Never |
 | 7 | `omarchy-mac-boot/setup/grub-console.sh`: on a headless (`/etc/omarchy-mac-boot/headless`), unencrypted image the root-device wait is `x-systemd.device-timeout=60`, not `0` (an older endless value is replaced); an encrypted image or a Mac that is not headless keeps `0`. `test/headless-device-wait-test.sh` (a new file, so `user4k.patch`'s hunks in the existing grub-console test still apply) | A room with a missing or unreadable root disk waited for ever in the initramfs with no screen; after 60 s systemd reaches the emergency target, which the room's initrd hook turns into a reboot | Maybe: "finite root wait for images with nobody to unlock" | omacom takes it |
-| 8 | `smartroom-release/` and its recipe: trial-boot update and automatic rollback for Studio (aura-try) and Intel Mini (Limine one-shot + iTCO/softdog), root ownership invariant, pre-rename Room Controller migration (`controller_legacy.py`), and remote migrate for old Minis | Parity: one update tool on both lines; old Minis move without a USB visit. See the process above | No (ours) | Never |
-| 9 | Fork workflows & lints: `.github/workflows/` (all `workflow_dispatch`-only, adding `check.yml` and `smartroom-ci.yml`), `bin/test-ci.sh`, `test/workflows.sh`, `legacy-aliases.txt`, `ai-attribution-allow.txt`, and SmartRoom headers in `README.md` and `AGENTS.md` | Keep fork CI manual/secret-free and guard SmartRoom naming, attribution, and workflow policy | No (ours) | Never |
+| 8 | `smartroom/pkgbuilds/smartroom-release` (source and tests canonical in ludagoo/smartroomcontrollerfirmware): trial-boot update and automatic rollback for Studio (aura-try) and Intel Mini (Limine one-shot + iTCO/softdog), root ownership invariant, pre-rename Room Controller migration (`controller_legacy.py`), and remote migrate for old Minis | Parity: one update tool on both lines; old Minis move without a USB visit. See the process above | No (ours) | Never |
+| 9 | Fork workflows & lints: `.github/workflows/` (all `workflow_dispatch`-only, adding `check.yml` and `smartroom-ci.yml`), `bin/test-ci.sh`, `test/workflows.sh`, `legacy-aliases.txt` (read by `smartroom/test/legacy_names_lint.py`), `ai-attribution-allow.txt`, and SmartRoom headers in `README.md` and `AGENTS.md` | Keep fork CI manual/secret-free and guard SmartRoom naming, attribution, and workflow policy | No (ours) | Never |
 
 Nothing else differs from omacom (#6, #7, #8, and #9 are our additions beside theirs). In particular the initramfs, in-place
 encryption (still switchable: `omarchy/install.conf` on the ESP, `encrypt=1`),

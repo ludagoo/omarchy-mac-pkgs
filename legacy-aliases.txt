@@ -21,7 +21,6 @@ path	(^|/)test/unit/legacy-names\.sh$	reader tests name the previous label, key,
 path	(^|/)controller_legacy\.py$	pre-rename Room Controller names
 root	smartroom	our package and room tree; upstream Omarchy stays out of this lint
 root	smartroom-boot-os	our boot tool
-root	smartroom-release	our release tool
 root	CARRY.md	our carry notes
 root	README.md	fork overview
 root	AGENTS.md	fork contributor guide
