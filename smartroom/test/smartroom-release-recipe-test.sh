@@ -29,12 +29,8 @@ echo "ok - the recipe requires SMARTROOM_FIRMWARE_COMMIT and SMARTROOM_FIRMWARE_
 firmware=$work/src/smartroom-firmware
 files=(
   "0755 usr/bin/smartroom-release"
-  "0755 usr/local/sbin/smartroom-legacy-paths"
-  "0755 usr/local/sbin/smartroom-migrate-controller"
-  "0644 usr/local/lib/smartroom/controller_legacy.py"
   "0644 usr/share/smartroom/release-carry.list"
   "0644 usr/lib/systemd/system/smartroom-release-health.service"
-  "0644 usr/lib/systemd/system/smartroom-legacy-paths.service"
 )
 for entry in "${files[@]}"; do
   path=${entry#* }
@@ -97,11 +93,23 @@ done
 [[ $(cat "$pkg/usr/share/licenses/smartroom-release/LICENSE") == "firmware LICENSE" ]] ||
   fail "LICENSE is not the firmware's LICENSE"
 [[ $(stat -c %a "$pkg/usr/share/licenses/smartroom-release/LICENSE") == "644" ]] || fail "LICENSE is not 0644"
-for unit in smartroom-release-health.service smartroom-legacy-paths.service; do
-  link=$pkg/usr/lib/systemd/system/sysinit.target.wants/$unit
-  [[ -L $link && $(readlink "$link") == "../$unit" ]] || fail "sysinit.target.wants/$unit is not a link to ../$unit"
+link=$pkg/usr/lib/systemd/system/sysinit.target.wants/smartroom-release-health.service
+[[ -L $link && $(readlink "$link") == "../smartroom-release-health.service" ]] ||
+  fail "sysinit.target.wants/smartroom-release-health.service is not a link to ../smartroom-release-health.service"
+retired=(
+  usr/local/sbin/smartroom-legacy-paths
+  usr/local/sbin/smartroom-migrate-controller
+  usr/local/lib/smartroom/controller_legacy.py
+  usr/lib/systemd/system/smartroom-legacy-paths.service
+  usr/lib/systemd/system/sysinit.target.wants/smartroom-legacy-paths.service
+)
+for path in "${retired[@]}"; do
+  if [[ -e $pkg/$path || -L $pkg/$path ]]; then
+    fail "package still installs /$path"
+  fi
 done
-expected=$(( ${#files[@]} + 4 ))
+expected=$(( ${#files[@]} + 3 ))
 installed=$(find "$pkg" ! -type d | wc -l)
 (( installed == expected )) || fail "package installs $installed paths, expected $expected"
-echo "ok - package installs the 7 overlay files, README.md, LICENSE and both sysinit.target.wants links"
+echo "ok - package installs the 3 overlay files, README.md, LICENSE and the health sysinit.target.wants link"
+echo "ok - package does not install the retired legacy shims"
