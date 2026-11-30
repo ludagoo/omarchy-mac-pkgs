@@ -107,10 +107,12 @@ def self_test(line_rules, path_rules) -> None:
     if not allowed("overlay/stray.sh", good, line_rules, path_rules):
         raise SystemExit("self-test: the legacy volume name was rejected")
     old_unit = "smartroom" + "-agent.service"
-    if allowed("overlay/stray.sh", old_unit, line_rules, path_rules):
-        raise SystemExit("self-test: a pre-rename unit was allowed")
-    if not allowed("lib/controller_legacy.py", old_unit, line_rules, path_rules):
-        raise SystemExit("self-test: the migration module was rejected")
+    for where in ("overlay/stray.sh", "overlay/usr/local/lib/smartroom/controller_legacy.py"):
+        if allowed(where, old_unit, line_rules, path_rules):
+            raise SystemExit(f"self-test: a pre-rename Room Controller name was allowed in {where}")
+    old_config = "/opt/smartroom/" + "agent"
+    if allowed("overlay/stray.sh", old_config, line_rules, path_rules):
+        raise SystemExit("self-test: a pre-rename Room Controller path was allowed")
     print("self-test ok")
 
 

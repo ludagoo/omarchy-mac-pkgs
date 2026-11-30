@@ -15,10 +15,7 @@ path	(^|/)legacy_names_lint\.py$	the scanner names the forbidden tokens
 path	(^|/)legacy-aliases\.txt$	this list
 path	(^|/)docs/rename-notes\.md$	inventory of names kept until reinstall
 path	(^|/)docs/legacy-names\.md$	site note of names kept until reinstall
-path	(^|/)smartroom-legacy-paths$	migration script names every previous path
-path	(^|/)test/unit/legacy-paths\.sh$	migration test names every previous path
 path	(^|/)test/unit/legacy-names\.sh$	reader tests name the previous label, key, and env
-path	(^|/)controller_legacy\.py$	pre-rename Room Controller names
 root	smartroom	our package and room tree; upstream Omarchy stays out of this lint
 root	smartroom-boot-os	our boot tool
 root	CARRY.md	our carry notes
