@@ -26,7 +26,7 @@ done
 echo "ok - the recipe requires SMARTROOM_FIRMWARE_COMMIT and SMARTROOM_FIRMWARE_DATE"
 
 # A staged firmware checkout: every file the package installs, plus the test entrypoint.
-firmware=$work/src/smartroom-firmware
+firmware=$work/src/smartroomcontroller-firmware
 files=(
   "0755 usr/bin/smartroom-release"
   "0644 usr/share/smartroom/release-carry.list"
@@ -58,12 +58,12 @@ parse() {
   parse
   [[ $pkgver == "20261129" ]] || fail "pkgver is $pkgver, not SMARTROOM_FIRMWARE_DATE"
   [[ $url == "https://github.com/ludagoo/smartroomcontrollerfirmware" ]] || fail "url is $url"
-  [[ ${source[0]} == "smartroom-firmware::git+https://github.com/ludagoo/smartroomcontrollerfirmware.git#commit=$commit" ]] ||
+  [[ ${source[0]} == "smartroomcontroller-firmware::git+https://github.com/ludagoo/smartroomcontrollerfirmware.git#commit=$commit" ]] ||
     fail "default source is ${source[0]}"
 )
 (
   SMARTROOM_FIRMWARE_REPO=file:///mirror/firmware.git parse
-  [[ ${source[0]} == "smartroom-firmware::git+file:///mirror/firmware.git#commit=$commit" ]] ||
+  [[ ${source[0]} == "smartroomcontroller-firmware::git+file:///mirror/firmware.git#commit=$commit" ]] ||
     fail "SMARTROOM_FIRMWARE_REPO does not set the source: ${source[0]}"
 )
 echo "ok - source is the pinned firmware commit; SMARTROOM_FIRMWARE_REPO overrides the repository"
