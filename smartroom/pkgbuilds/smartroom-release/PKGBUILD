@@ -15,19 +15,19 @@ depends=('python' 'btrfs-progs' 'zstd' 'gnupg' 'curl' 'systemd' 'iproute2' 'util
 checkdepends=('tar' 'sudo')
 _repo=${SMARTROOM_FIRMWARE_REPO:-https://github.com/ludagoo/smartroomcontrollerfirmware.git}
 _commit=${SMARTROOM_FIRMWARE_COMMIT:?set by smartroom/build-packages}
-source=("smartroom-firmware::git+${_repo}#commit=${_commit}")
+source=("smartroomcontroller-firmware::git+${_repo}#commit=${_commit}")
 sha256sums=('SKIP')
 
 prepare() {
-  [[ $(git -C "$srcdir/smartroom-firmware" rev-parse HEAD) == "$_commit" ]]
+  [[ $(git -C "$srcdir/smartroomcontroller-firmware" rev-parse HEAD) == "$_commit" ]]
 }
 
 check() {
-  "$srcdir/smartroom-firmware/test/smartroom-release/all"
+  "$srcdir/smartroomcontroller-firmware/test/smartroom-release/all"
 }
 
 package() {
-  local firmware="$srcdir/smartroom-firmware"
+  local firmware="$srcdir/smartroomcontroller-firmware"
   local overlay="$firmware/overlay"
   install -Dm0755 "$overlay/usr/bin/smartroom-release" "$pkgdir/usr/bin/smartroom-release"
   install -Dm0644 "$overlay/usr/share/smartroom/release-carry.list" "$pkgdir/usr/share/smartroom/release-carry.list"

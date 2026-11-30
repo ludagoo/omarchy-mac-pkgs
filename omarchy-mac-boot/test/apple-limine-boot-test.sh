@@ -439,8 +439,8 @@ unset FAIL_LIMINE_UPDATE || true
 printf 'ENABLE_VERIFICATION=yes\n' >"$etc/limine-entry-tool.conf"
 mkdir -p "$etc/limine-entry-tool.d"
 printf '%s\n' '# first boot rewrites /etc/default/limine and keeps only TARGET_OS_NAME.' \
-  'ENABLE_VERIFICATION=no' >"$etc/limine-entry-tool.d/zz-smartroom-firmware.conf"
-cp "$etc/limine-entry-tool.d/zz-smartroom-firmware.conf" "$test_tmp/drop-in"
+  'ENABLE_VERIFICATION=no' >"$etc/limine-entry-tool.d/zz-smartroomcontroller-firmware.conf"
+cp "$etc/limine-entry-tool.d/zz-smartroomcontroller-firmware.conf" "$test_tmp/drop-in"
 printf '%s\n' \
   'GRUB_VIDEO_BACKEND="efi_gop"' \
   'GRUB_CMDLINE_LINUX="zswap.enabled=0 rootfstype=btrfs rootflags=x-systemd.device-timeout=0"' \
@@ -487,7 +487,7 @@ OMARCHY_IMAGE_BOOT_REBUILD="$request" OMARCHY_GRUB_PROBE=omarchy-test-absent-gru
   fail "first boot fails on the built configuration"
 [[ -f $request ]] || fail "first boot defers the UKI rebuild"
 ! grep -qx 'limine-update' "$calls" || fail "first boot rebuilt the UKI itself" "$(cat "$calls")"
-cmp -s "$etc/limine-entry-tool.d/zz-smartroom-firmware.conf" "$test_tmp/drop-in" ||
+cmp -s "$etc/limine-entry-tool.d/zz-smartroomcontroller-firmware.conf" "$test_tmp/drop-in" ||
   fail "first boot rewrote the checksum drop-in"
 ! grep -q '^ENABLE_VERIFICATION=' "$etc/limine" || fail "first boot put ENABLE_VERIFICATION back into /etc/default/limine" "$(cat "$etc/limine")"
 grep -qx 'TARGET_OS_NAME="SmartRoom Firmware"' "$etc/limine" || fail "first boot dropped the OS name" "$(cat "$etc/limine")"
@@ -514,7 +514,7 @@ pass "a rebuild of the built configuration writes no checksum and puts panic=10 
 
 # Without the drop-in the packaged default (yes) is in force, and the menu
 # gets a checksum. This is how the stub shows it really consulted the setting.
-rm -f "$etc/limine-entry-tool.d/zz-smartroom-firmware.conf"
+rm -f "$etc/limine-entry-tool.d/zz-smartroomcontroller-firmware.conf"
 cp "$test_tmp/runtime/default/limine/limine.conf" "$esp/limine.conf"
 rm -f "$esp/EFI/Linux/omarchy_linux-aurora.efi"
 OMARCHY_GRUB_PROBE=omarchy-test-absent-grub-probe run || fail "a rebuild with checksums on fails"

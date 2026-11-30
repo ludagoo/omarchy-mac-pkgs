@@ -78,7 +78,7 @@ limine_esp_path() {
 
 # Last ENABLE_VERIFICATION, in limine-entry-tool's order: the packaged conf,
 # drop-ins by name, then /etc/default/limine. Empty when nothing sets it.
-# SmartRoom sets no in zz-smartroom-firmware.conf, after the packaged yes.
+# SmartRoom sets no in zz-smartroomcontroller-firmware.conf, after the packaged yes.
 limine_verification() {
   local line value="" dir drop
   consider() {

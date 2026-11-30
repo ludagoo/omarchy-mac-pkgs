@@ -865,7 +865,7 @@ expect_fail "an entry without a hash" "does not name a hash-verified omarchy_lin
 # written is still compared.
 mkdir -p "$root/etc/limine-entry-tool.d"
 printf 'ENABLE_VERIFICATION=yes\n' >"$root/etc/limine-entry-tool.conf"
-printf '%s\n' '# comment' 'ENABLE_VERIFICATION=no' >"$root/etc/limine-entry-tool.d/zz-smartroom-firmware.conf"
+printf '%s\n' '# comment' 'ENABLE_VERIFICATION=no' >"$root/etc/limine-entry-tool.d/zz-smartroomcontroller-firmware.conf"
 run_check
 expect_pass "an entry without a hash when SmartRoom turns checksums off"
 uki="$root/boot/efi/EFI/Linux/omarchy_linux-asahi.efi"
