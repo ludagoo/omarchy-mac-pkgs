@@ -45,6 +45,8 @@ After five fingerprints that don't match, Touch ID locks, and it stays locked af
 
 Turning Touch ID off later removes your fingerprints and stops the Touch ID driver loading at boot. The key store stays.
 
+Once Touch ID is turned on, you can also install the optional `aurora-fido` package and turn it on with `sudo aurora-fido enable` to expose the Secure Enclave and Touch ID as a built-in FIDO2/U2F security key for browser passkeys, `ssh-keygen -t ecdsa-sk`, and `pam_u2f`. Passkeys created with `aurora-fido` are bound to this Mac's Secure Enclave and cannot be exported, so keep a backup sign-in method on important accounts. Turning Touch ID off stops `aurora-fido.service` while keeping its stored credentials intact.
+
 ## Read-only Secure Enclave startup
 
 You can separately [start the Secure Enclave for sleep or the microphone]({{page:hardware}}#read-only-secure-enclave-startup) on some MacBooks. On the default models listed there, Omarchy does this automatically for [deep sleep]({{page:hardware}}#read-only-secure-enclave-startup); `omarchy-mac-deep-sleep off` switches to light sleep and stops starting the enclave for deep sleep from the next boot (on a 2020 M1 MacBook Air, `/etc/omarchy-mac/m1-microphone` still starts the enclave read-only for the microphone until you remove that file). It checks at startup that writes to the shared anti-replay records (xART), the trusted key service and the FileVault interface are disabled. It gives no permission to set up Touch ID. Back up macOS first.

@@ -63,4 +63,9 @@ if (( kept_owner_options )); then
 fi
 # Without the record this takes the re-arm out of sudo's and polkit's stacks.
 /usr/lib/omarchy-mac/touchid-pam || exit 1
+# Stop aurora-fidod if running so no virtual security key stays exposed after
+# Touch ID is turned off; its stored credentials stay in /var/lib/aurora-fido.
+if [[ -d ${OMARCHY_MAC_SYSTEMD_RUN:-/run/systemd/system} ]] && command -v systemctl >/dev/null 2>&1; then
+  systemctl stop aurora-fido.service 2>/dev/null || true
+fi
 exit 0
